@@ -17,7 +17,11 @@
   English | <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-# UniXNU
+# UniXNU — Honor Win Pad
+
+This is a working fork of [UniXNU](https://github.com/UniXNU/UniXNU) for adapting Honor Win Pad (荣耀 WIN 平板) to UniXNU. Device-specific work lives here; general fixes should go upstream.
+
+> **Work in progress:** the Honor Win Pad port is at an early stage, and this repository does not promise a verified bootable image. See the checklist below and the [porting guide](https://unixnu.com/porting/) for build and boot instructions.
 
 > **Migration notice:** Update your device repository for shared SoC support and canonical component names. Follow the [migration guide](https://unixnu.com/porting/migration).
 
@@ -29,10 +33,43 @@ UniXNU provides shared build tools, ARM64 support, OS profiles and reusable comp
 
 Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](https://unixnu.com/porting/) or [Build and boot](https://unixnu.com/building).
 
+## Honor Win Pad port
+
+### Device
+
+| Field | Value |
+| --- | --- |
+| Device | Honor Win Pad (荣耀 WIN 平板, Honor Win Tab) |
+| Regulatory model | HES-W00 (Honor support and certification listings) |
+| SoC | Qualcomm SM8850 — Snapdragon 8 Elite Gen 5 (第五代骁龙 8 至尊版); exact SKU still needs to be read from the device |
+| GPU | Adreno 840 |
+| Display | 8.4 in OLED, 2304 × 1440, up to 240 Hz, 480 Hz touch sampling |
+| Memory / storage | LPDDR5X Ultra, UFS 4.1; 12/16 GB + 256/512 GB |
+| Software | MagicOS 11 (Android 17), released October 2026 |
+| Board codename | Not published; HES-W00 and the project name "Win" are the only public identifiers |
+
+Sources: [Honor specifications](https://www.honor.com/cn/tablets/honor-win/spec/), [Honor support](https://www.honor.com/cn/support/products/tablets/honor-win/), [GSMChoice](https://www.gsmchoice.com/en/catalogue/honor/win-pad/). The "Barrett" codename found in leaks refers to the Honor Win 2 phone series, not this tablet.
+
+SM8850 is present in the catalog through community records such as [pudding](https://unixnu.com/devices/pudding), [pandora](https://unixnu.com/devices/pandora) and [myron](https://unixnu.com/devices/myron), but `UniXNU-sm8850-common` is not published yet (as of 2026-11-29); shared SoC support is still drafted locally. See [Select and add SoC support](https://unixnu.com/porting/soc-support) before creating the device repository.
+
+### Checklist
+
+Progress is reflected in the commit history and the porting record; update this checklist as work lands.
+
+- [x] Confirm the public identity: HES-W00, SM8850 Snapdragon 8 Elite Gen 5, Adreno 840, 8.4 in 240 Hz OLED
+- [ ] Collect the remaining board inputs from the device: vendor DTS/firmware, panel and touch controllers, UFS geometry, Wi-Fi, audio and battery
+- [ ] Set up or pin `UniXNU-sm8850-common` (not published yet) and select component versions
+- [ ] Create the device repository from `examples/device`: board configuration, DTS, defconfig and partition geometry
+- [ ] Integrate UEFI firmware and verify the firmware → UEFI → DarwinBoot handoff
+- [ ] Bring up framebuffer display and touch input
+- [ ] Bring up storage/UFS, Wi-Fi, audio, GPU and power management
+- [ ] Run the porting record and package checks, build a boot image and verify it on hardware
+
 ## Repositories
 
 | Repository | Contents |
 | --- | --- |
+| [UniXNU-Honor-Win-Pad](https://github.com/xiangyongjun/UniXNU-Honor-Win-Pad) | This fork: Honor Win Pad adaptation work |
 | [UniXNU](https://github.com/UniXNU/UniXNU) | Build tools, component catalog, ARM64 support, OS profiles, UEFI package, documentation |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support |
 | [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | Xiaomi Pad 6S Pro |
