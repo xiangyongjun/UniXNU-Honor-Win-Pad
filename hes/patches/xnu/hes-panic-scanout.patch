@@ -1,0 +1,41 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -591,4 +591,8 @@
+ }
+ 
++/* The DPU may no longer scan the boot framebuffer. Only the display
++ * driver can publish its wired, CPU-only, 1440x2304 BGRA targets here.
++ * Never dereference a producer surface or call into IOKit from a panic. */
++uintptr_t hes_panic_bgra;
+ static void
+ hes_draw(unsigned scan, const char *text, unsigned ink)
+@@ -617,4 +621,11 @@
+ 	}
+ 	static const uint16_t glyphs[128] = {29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,29314,0,29314,29314,29314,29314,21157,29314,29314,10530,8778,29314,1488,20,448,2,4772,31599,11415,29671,29647,23497,31183,31215,29257,31727,31695,1040,29314,29314,3640,29314,29314,29314,11245,27566,14627,27502,31143,31140,14699,23533,29847,4714,23469,18727,24557,24573,11114,27556,11131,27565,14798,29842,23407,23402,23549,23213,23186,29351,29314,29314,29314,29314,7,29314,11245,27566,14627,27502,31143,31140,14699,23533,29847,4714,23469,18727,24557,24573,11114,27556,11131,27565,14798,29842,23407,23402,23549,23213,23186,29351,29314,29314,29314,29314,29314};
++	uintptr_t target = 0;
++	if (hes_trace_active == 2 && __atomic_load_n(&hes_frozen, __ATOMIC_RELAXED)) {
++		target = __atomic_load_n(&hes_panic_bgra, __ATOMIC_ACQUIRE);
++		if (target & 63) {
++			target = 0;
++		}
++	}
+ 	for (unsigned col = 0; col < 78; col++) {
+ 		unsigned char c = (unsigned char)*text;
+@@ -626,7 +637,16 @@
+ 			volatile uint32_t *row = (volatile uint32_t *)(hes_trace_base +
+ 			    (scan + y) * 5760UL - (hes_trace_active == 1 ? 0xc00000UL : 0xa00000UL) + (96 + col * 16) * 4);
++			volatile uint32_t *mirror = (volatile uint32_t *)(target +
++			    (scan + y) * 5760UL + (96 + col * 16) * 4);
+ 			for (unsigned x = 0; x < 16; x++) {
+ 				unsigned on = x < 12 && (bits & (1U << (14 - (y / 4) * 3 - x / 4)));
+-				row[x] = on ? ink : 0xff101020U;
++				uint32_t pixel = on ? ink : 0xff101020U;
++				row[x] = pixel;
++				if (target) {
++					mirror[x] = pixel;
++				}
++			}
++			if (target) {
++				__asm__ volatile("dc cvac, %0" :: "r"(mirror) : "memory");
+ 			}
+ 		}

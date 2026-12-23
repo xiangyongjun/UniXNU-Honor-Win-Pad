@@ -1,0 +1,70 @@
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -796,6 +796,26 @@
+ 	return csblob->csb_cd;
+ }
+ 
++/* D55: keep the active dictionary conversion tied to its calling thread. */
++struct hes_copy_slot {
++	uintptr_t owner;
++	char label[64];
++};
++static struct hes_copy_slot hes_copies[16];
++
++const char *hes_copy_label(void);
++const char *
++hes_copy_label(void)
++{
++	uintptr_t me = (uintptr_t)current_thread();
++	for (unsigned i = 16; i > 0; i--) {
++		if (__atomic_load_n(&hes_copies[i - 1].owner, __ATOMIC_ACQUIRE) == me && me) {
++			return hes_copies[i - 1].label;
++		}
++	}
++	return "D55 NO ACTIVE COPY";
++}
++
+ void *
+ csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
+ {
+@@ -805,7 +825,26 @@
+ 	if (!amfi) {
+ 		panic("CoreEntitlements: missing AMFI bridge\n");
+ 	}
+-	return amfi->OSEntitlements_asdict(csblob->csb_entitlements);
++	uintptr_t me = (uintptr_t)current_thread();
++	struct hes_copy_slot *slot = NULL;
++	for (unsigned i = 0; me && i < 16; i++) {
++		uintptr_t empty = 0;
++		if (__atomic_compare_exchange_n(&hes_copies[i].owner, &empty, me, 0,
++		    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++			slot = &hes_copies[i];
++			const unsigned char *h = csblob->csb_cdhash;
++			snprintf(slot->label, sizeof(slot->label), "D55 CD %02X%02X%02X%02X%02X%02X XML %u DER %u",
++			    h[0], h[1], h[2], h[3], h[4], h[5],
++			    csblob->csb_entitlements_blob ? (unsigned)ntohl(csblob->csb_entitlements_blob->length) : 0U,
++			    csblob->csb_der_entitlements_blob ? (unsigned)ntohl(csblob->csb_der_entitlements_blob->length) : 0U);
++			break;
++		}
++	}
++	void *result = amfi->OSEntitlements_asdict(csblob->csb_entitlements);
++	if (slot) {
++		__atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
++	}
++	return result;
+ }
+ 
+ OS_NORETURN
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1296,6 +1296,10 @@
+ 					  report[pos + 8] = ' ';
+ 				  }
+ 				  report[312] = 0;
++				  extern const char *hes_copy_label(void);
++				  const char *label = hes_copy_label();
++				  memcpy(report + 156, label, strnlen(label, 78));
++				  memset(report + 156 + strnlen(label, 78), ' ', 78 - strnlen(label, 78));
+ 				  hes_panic_rows(report);
+ 			  }
+ 		  }

@@ -1,0 +1,15 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -593,6 +593,12 @@
+ static void
+ hes_draw(unsigned scan, const char *text, unsigned ink)
+ {
++	/* Stop routine trace writes once the presenter owns the framebuffer.
++	 * Retain frozen fault output and the panic/reset rows. */
++	extern unsigned hes_gui_events;
++	if (scan < 2190 && !__atomic_load_n(&hes_frozen, __ATOMIC_RELAXED) &&
++	    (__atomic_load_n(&hes_gui_events, __ATOMIC_ACQUIRE) & (1u << 10)))
++		return;
+ 	char sample[79];
+ 	if (scan == 2044 && text && !strncmp(text, "D87 ", 4)) {
+ 		hes_watchdog_sample(sample, sizeof(sample), text);

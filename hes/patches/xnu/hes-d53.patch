@@ -1,0 +1,43 @@
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -116,6 +116,7 @@
+ #include <mach/resource_monitors.h>
+ #include <machine/machine_routines.h>
+ #include <sys/proc_require.h>
++#include <kern/backtrace.h>
+ #include <vm/vm_compressor_internal.h>
+ 
+ #include <os/log_private.h>
+@@ -1271,6 +1272,32 @@
+ 			  va_end(copy);
+ 			  extern void hes_panic_rows(const char *);
+ 			  hes_panic_rows(first_message);
++			  /* D53: collect context only for the late dictionary panic. */
++			  if (!strncmp(first_message + (first_message[0] == '"'), "AMFI: failed to create OSDictionary copy", sizeof("AMFI: failed to create OSDictionary copy") - 1)) {
++				  extern char *proc_name_address(void *);
++				  struct proc *bp = NULL;
++				  char comm[sizeof(command_t)] = { 0 };
++				  if (panic_get_thread_proc_task(current_thread(), NULL, &bp) && bp) {
++					  (void)ml_nofault_copy((vm_offset_t)proc_name_address(bp),
++					      (vm_offset_t)comm, sizeof(comm) - 1);
++				  }
++				  static uintptr_t pcs[16];
++				  unsigned count = backtrace(pcs, 16, NULL, NULL);
++				  static char report[313];
++				  memset(report, ' ', sizeof(report));
++				  size_t used = strnlen(first_message, 78);
++				  memcpy(report, first_message, used);
++				  snprintf(report + 78, 78, "D53 PROC %s FRAMES %u",
++				      comm[0] ? comm : "UNKNOWN", count);
++				  report[78 + strlen(report + 78)] = ' ';
++				  for (unsigned i = 0; i < count && i < 16; i++) {
++					  unsigned pos = 156 + (i / 8) * 78 + (i % 8) * 9;
++					  snprintf(report + pos, 9, "%08X", (unsigned)pcs[i]);
++					  report[pos + 8] = ' ';
++				  }
++				  report[312] = 0;
++				  hes_panic_rows(report);
++			  }
+ 		  }
+ 		  extern void hes_panic_fastboot(void);
+ 		  hes_panic_fastboot();

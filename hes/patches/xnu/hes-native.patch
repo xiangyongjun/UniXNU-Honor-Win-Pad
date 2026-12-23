@@ -1,0 +1,52 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1606,11 +1606,6 @@
+ void
+ exit(proc_t p, struct exit_args *uap, int *retval)
+ {
+-	/* exit-trace (BootUiTraceProbe.c, the board's): the user frames of a listed process's exit(), with the cache slide. */
+-	extern void native_exit_trace(int pid, const char *name, int status) __attribute__((weak_import));
+-	if (native_exit_trace) {
+-		native_exit_trace(proc_getpid(p), p->p_comm, (int)uap->rval);
+-	}
+ 	p->p_xhighbits = ((uint32_t)(uap->rval) & 0xFF000000) >> 24;
+ 	exit1(p, W_EXITCODE((uint32_t)uap->rval, 0), retval);
+ 
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -15736,3 +15736,9 @@
+ 
+ 	return error;
+ }
++
++/* HES native build has no authenticated owner volume. */
++#if !defined(XNU_OWNER_ROOT_AUDIT) || !XNU_OWNER_ROOT_AUDIT
++volatile int native_owner_root_accepted = 0;
++volatile dev_t native_owner_root_mount_device = NODEV;
++#endif
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -3707,3 +3707,9 @@
+ 	return false;
+ }
+ #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
++
++/* ArmCpu registers its callback during start. */
++void (*arm64_platform_sleep_hook)(boolean_t boot_cpu) = NULL;
++boolean_t (*arm64_platform_idle_enter_hook)(cpu_id_t, boolean_t, boolean_t (*)(void)) = NULL;
++void (*arm64_platform_idle_resume_hook)(cpu_id_t) = NULL;
++_Static_assert(KERNEL_STACK_SIZE == 32768, "HES stack ABI");
+--- a/osfmk/mach/arm/vm_param.h
++++ b/osfmk/mach/arm/vm_param.h
+@@ -389,7 +389,10 @@
+  * helps avoid kernel stack overflows when compiling with "-O0".
+  */
+ #ifndef KERNEL_STACK_MULTIPLIER
+-#define KERNEL_STACK_MULTIPLIER (1)
++/* HES DEVELOPMENT. Keep stack_init, genassym CHECK_KERNEL_STACK and
++ * sleh_invalid_stack on the same bound. A boot argument alone would
++ * change only the allocation. Interrupt and exception stacks stay 16K. */
++#define KERNEL_STACK_MULTIPLIER (2)
+ #endif /* KERNEL_STACK_MULTIPLIER */
+ # define KERNEL_STACK_SIZE      (4*4096*KERNEL_STACK_MULTIPLIER)
+ #endif /* XNU_KERNEL_PRIVATE */

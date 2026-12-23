@@ -1,0 +1,44 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -4,6 +4,7 @@
+ 
+ #include <kern/bits.h>
+ #include <kern/task.h>
++#include <kern/backtrace.h>
+ #include <kern/thread.h>
+ #include <kern/assert.h>
+ #include <kern/clock.h>
+@@ -168,6 +169,33 @@
+ 	}
+ #endif
+ 	pid = proc_pid(proc);
++	/* D50: capture PID 1 before exit or signal delivery, outside signal locks. */
++	if (pid == 1 && (code == SYS_abort_with_payload || code == SYS_exit ||
++	    ((code == SYS___pthread_kill || code == SYS_kill) && uthread->uu_arg[1] == SIGABRT))) {
++		extern void hes_spawn_row(unsigned, const char *);
++		typedef uintptr_t hes_frame_t __kernel_data_semantics;
++		hes_frame_t frames[24] = { 0 };
++		struct backtrace_user_info info = BTUINFO_INIT;
++		unsigned n = backtrace_user(frames, 24, NULL, &info);
++		uint64_t dyld[2] = { 0 }, main_addr = 0;
++		user_addr_t addr = task_get_all_image_info_addr(current_task());
++		if (addr && !copyin(addr, dyld, sizeof(dyld)) && (dyld[0] >> 32) && dyld[1]) {
++			if (copyin(dyld[1], &main_addr, sizeof(main_addr))) {
++				main_addr = 0;
++			}
++		}
++		char row[79];
++		snprintf(row, sizeof(row), "D50 CALL %u TID %llu MAIN %llX FRAMES %u",
++		    (unsigned)code, (unsigned long long)thread_tid(current_thread()),
++		    (unsigned long long)main_addr, n);
++		hes_spawn_row(0, row);
++		for (unsigned j = 0; j < 24; j += 4) {
++			snprintf(row, sizeof(row), "BT %02u %llX %llX %llX %llX", j,
++			    (unsigned long long)frames[j], (unsigned long long)frames[j + 1],
++			    (unsigned long long)frames[j + 2], (unsigned long long)frames[j + 3]);
++			hes_spawn_row(1 + j / 4, row);
++		}
++	}
+ 	char child_name[20] = { 0 };
+ 	if (pid > 1 || (pid == 1 && code == SYS_posix_spawn)) {
+ 		strlcpy(child_name, proc->p_comm, sizeof(child_name));

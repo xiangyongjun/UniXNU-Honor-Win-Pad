@@ -1,0 +1,17 @@
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -1414,11 +1414,10 @@
+ {
+ 	char snapshot[64];
+ 	extern volatile uint32_t native_legacy_stage, native_legacy_surface_found;
+-	snprintf(snapshot, sizeof(snapshot), "ST%u SF%u MOB%d LEG%d ND%d",
++	extern volatile uint32_t hes_frame_count, hes_frame_state;
++	snprintf(snapshot, sizeof(snapshot), "ST%u SF%u ND%d S%u F%u",
+ 	    native_legacy_stage, native_legacy_surface_found,
+-	    hes_service_present("IOMobileFramebuffer"),
+-	    hes_service_present("IOMobileFramebufferLegacy"),
+-	    hes_service_present("NativeLegacyDisplay"));
++	    hes_service_present("NativeLegacyDisplay"),hes_frame_state,hes_frame_count);
+ 	return sysctl_io_string(req, snapshot, 0, 0, NULL);
+ }
+ 

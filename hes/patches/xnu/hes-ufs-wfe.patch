@@ -1,0 +1,21 @@
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -3094,6 +3094,9 @@
+  * false cacheline sharing isn't expected to be material
+  */
+ static uint64_t arm64_cluster_wfe_recs[MAX_CPU_CLUSTERS];
++/* Both HES CPU groups have the same UFS vote. Keep the controller's
++ * recommendation independent so a concurrent update survives release. */
++uint64_t hes_ufs_wfe_interval;
+ 
+ uint32_t
+ ml_update_cluster_wfe_recommendation(uint32_t wfe_cluster_id, uint64_t wfe_timeout_abstime_interval, __unused uint64_t wfe_hint_flags)
+@@ -3118,6 +3121,8 @@
+ 	 * of the recommendation; races are acceptable.
+ 	 */
+ 	uint64_t wfet = os_atomic_load(&arm64_cluster_wfe_recs[wfe_cluster_id], relaxed);
++	uint64_t ufs = os_atomic_load(&hes_ufs_wfe_interval, relaxed);
++	wfet = MAX(wfet, MIN(ufs, ml_wfe_hint_max_interval));
+ #if DEVELOPMENT || DEBUG
+ 	if (wfe_rec_clamp) {
+ 		wfet = MIN(wfe_rec_clamp, wfet);

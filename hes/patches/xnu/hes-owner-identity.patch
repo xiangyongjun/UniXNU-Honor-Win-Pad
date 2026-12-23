@@ -1,0 +1,22 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -627,6 +627,19 @@
+ 	if (!chosen) { native_owner_boot_manifest_status = 2; return 0; }
+ 	// Never replace an existing firmware/Apple identity with an owner identity.
+ 	if (chosen->getProperty("boot-manifest-hash") || chosen->getProperty("owner-boot-manifest-domain")) {
++		// HES furnishes the same owner manifest early for Image4. Accept only
++		// a byte-exact match with the verified mounted devices, never replace it.
++		auto existing = OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash"));
++		auto identity = OSDynamicCast(OSData, chosen->getProperty("owner-boot-manifest-domain"));
++		if (existing && identity && existing->getLength() == sizeof(digest) &&
++		    identity->getLength() == sizeof(domain) &&
++		    !memcmp(identity->getBytesNoCopy(), domain, sizeof(domain)) &&
++		    !memcmp(existing->getBytesNoCopy(), digest, sizeof(digest))) {
++			memcpy(native_owner_boot_manifest_hash, digest, sizeof(digest));
++			native_owner_boot_manifest_status = 0;
++			chosen->release();
++			return 1;
++		}
+ 		chosen->release();
+ 		native_owner_boot_manifest_status = 3;
+ 		return 0;

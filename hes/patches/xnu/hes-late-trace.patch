@@ -1,0 +1,243 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -314,6 +314,7 @@
+ // HES D8: the early TTBR0 mapping covers only the final scan lines.
+ void hes_early_line(unsigned line, const char *text);
+ static volatile unsigned hes_trace_active;
++static uintptr_t hes_trace_base;
+ void hes_trace_end(void);
+ void hes_trace_end(void) { hes_trace_active = 0; }
+ void
+@@ -328,10 +329,10 @@
+ 		if (c) {
+ 			text++;
+ 		}
+-		unsigned bits = glyphs[c & 127];
++		unsigned bits = glyphs[c ? (c & 127) : ' '];
+ 		for (unsigned y = 0; y < 20; y++) {
+-			volatile uint32_t *row = (volatile uint32_t *)(0xfc800000UL +
+-			    (2190UL + line * 22 + y) * 5760 + (96 + col * 16) * 4);
++			volatile uint32_t *row = (volatile uint32_t *)(hes_trace_base +
++			    (2190UL + line * 22 + y) * 5760 - 0xc00000UL + (96 + col * 16) * 4);
+ 			for (unsigned x = 0; x < 16; x++) {
+ 				unsigned on = x < 12 && (bits & (1U << (14 - (y / 4) * 3 - x / 4)));
+ 				row[x] = on ? (line ? 0xffff9040U : 0xff60ffffU) : 0xff101020U;
+@@ -475,20 +476,21 @@
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+ 
++	hes_trace_base = 0xfd400000UL;
+ 	hes_trace_active = 1;
+-	hes_early_line(0, "D8 01 BOOT PROGRESS INIT");
++	hes_early_line(0, "D9 01 BOOT PROGRESS INIT");
+ 	boot_progress_init();
+ 
+ #if __arm64__
+-	hes_early_line(0, "D8 02 CONFIGURE TIMER APPLE REGS");
++	hes_early_line(0, "D9 02 CONFIGURE TIMER APPLE REGS");
+ 	configure_timer_apple_regs();
+-	hes_early_line(0, "D8 03 WFE TIMEOUT CONFIGURE");
++	hes_early_line(0, "D9 03 WFE TIMEOUT CONFIGURE");
+ 	wfe_timeout_configure();
+ 	wfe_timeout_init();
+ 
+-	hes_early_line(0, "D8 04 CONFIGURE MISC APPLE BOOT ARGS");
++	hes_early_line(0, "D9 04 CONFIGURE MISC APPLE BOOT ARGS");
+ 	configure_misc_apple_boot_args();
+-	hes_early_line(0, "D8 05 CONFIGURE MISC APPLE REGS");
++	hes_early_line(0, "D9 05 CONFIGURE MISC APPLE REGS");
+ 	configure_misc_apple_regs(true);
+ 
+ #if HAS_UPSI_FAILURE_INJECTION
+@@ -574,11 +576,11 @@
+ 	}
+ #endif
+ 
+-	hes_early_line(0, "D8 06 ML PARSE CPU TOPOLOGY");
++	hes_early_line(0, "D9 06 ML PARSE CPU TOPOLOGY");
+ 	ml_parse_cpu_topology();
+ 
+ 
+-	hes_early_line(0, "D8 07 ML GET BOOT CPU NUMBER");
++	hes_early_line(0, "D9 07 ML GET BOOT CPU NUMBER");
+ 	boot_cpu_id = ml_get_boot_cpu_number();
+ 	assert(boot_cpu_id >= 0 && boot_cpu_id <= ml_get_max_cpu_number());
+ 
+@@ -594,12 +596,12 @@
+ 	    + ((uintptr_t)&BootCpuData
+ 	    - (uintptr_t)(args->virtBase)));
+ 
+-	hes_early_line(0, "D8 08 THREAD BOOTSTRAP");
++	hes_early_line(0, "D9 08 THREAD BOOTSTRAP");
+ 	thread = thread_bootstrap();
+ 	thread->machine.CpuDatap = &BootCpuData;
+ 	thread->machine.pcpu_data_base_and_cpu_number =
+ 	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
+-	hes_early_line(0, "D8 09 MACHINE SET CURRENT THREAD");
++	hes_early_line(0, "D9 09 MACHINE SET CURRENT THREAD");
+ 	machine_set_current_thread(thread);
+ 
+ 	/*
+@@ -609,26 +611,26 @@
+ 	 * preemption level is not really meaningful for the bootstrap thread.
+ 	 */
+ 	thread->machine.preemption_count = 0;
+-	hes_early_line(0, "D8 10 CPU BOOTSTRAP");
++	hes_early_line(0, "D9 10 CPU BOOTSTRAP");
+ 	cpu_bootstrap();
+ 
+-	hes_early_line(0, "D8 11 RTCLOCK EARLY INIT");
++	hes_early_line(0, "D9 11 RTCLOCK EARLY INIT");
+ 	rtclock_early_init();
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+-	hes_early_line(0, "D8 12 KERNEL STARTUP BOOTSTRAP");
++	hes_early_line(0, "D9 12 KERNEL STARTUP BOOTSTRAP");
+ 	kernel_startup_bootstrap();
+ 
+ 	/*
+ 	 * Initialize the timer callout world
+ 	 */
+-	hes_early_line(0, "D8 13 TIMER CALL INIT");
++	hes_early_line(0, "D9 13 TIMER CALL INIT");
+ 	timer_call_init();
+ 
+-	hes_early_line(0, "D8 14 CPU INIT");
++	hes_early_line(0, "D9 14 CPU INIT");
+ 	cpu_init();
+ 
+-	hes_early_line(0, "D8 15 PROCESSOR BOOTSTRAP");
++	hes_early_line(0, "D9 15 PROCESSOR BOOTSTRAP");
+ 	processor_bootstrap();
+ 
+ 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
+@@ -696,8 +698,14 @@
+ 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
+ 
+ 	boot_progress_stage("arm_vm_init enter");
+-	hes_early_line(0, "D8 16 ARM VM INIT");
++	hes_early_line(0, "D9 16 ARM VM INIT");
+ 	arm_vm_init(xmaxmem, args);
++	// TTBR0 is gone. Access just the bottom of the active scanout via XNU.
++	hes_trace_base = ml_io_map_wcomb(0xfd400000UL, 0xa8000UL);
++	if (hes_trace_base != 0) {
++		hes_trace_active = 1;
++		hes_early_line(0, "D9 24 ARM VM INIT RETURNED");
++	}
+ 	boot_progress_stage("arm_vm_init returned");
+ 
+ 	if (debug_boot_arg) {
+@@ -708,10 +716,13 @@
+ 	sleep_token_buffer_init();
+ #endif
+ 
++	hes_early_line(0, "D9 25 PE CONSISTENT DEBUG INHERIT");
+ 	PE_consistent_debug_inherit();
+ 
+ 	/* Setup debugging output. */
++	hes_early_line(0, "D9 26 SERIAL INIT");
+ 	const unsigned int serial_exists = serial_init();
++	hes_early_line(0, "D9 27 KERNEL STARTUP INITIALIZE UPTO");
+ 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+ 	kprintf("kprintf initialized\n");
+ 
+@@ -766,6 +777,7 @@
+ 
+ 	cpu_machine_idle_init(TRUE);
+ 
++	hes_early_line(0, "D9 28 PE INIT PLATFORM");
+ 	PE_init_platform(TRUE, &BootCpuData);
+ 
+ 	/* Initialize the debug infrastructure system-wide and on the local core. */
+@@ -777,6 +789,7 @@
+ 		panic("The cpumask=N boot arg cannot be used together with cpus=N, and the boot CPU must be enabled");
+ 	}
+ 
++	hes_early_line(0, "D9 29 ML MAP CPU PIO");
+ 	ml_map_cpu_pio();
+ 
+ #if APPLE_ARM64_ARCH_FAMILY
+@@ -785,6 +798,7 @@
+ 
+ #endif
+ 
++	hes_early_line(0, "D9 30 CPU TIMEBASE INIT");
+ 	cpu_timebase_init(TRUE);
+ 
+ #if KPERF
+@@ -792,6 +806,7 @@
+ 	kptimer_curcpu_up();
+ #endif /* KPERF */
+ 
++	hes_early_line(0, "D9 31 PE INIT CPU");
+ 	PE_init_cpu();
+ #if __arm64__
+ 	apt_msg_init();
+@@ -816,6 +831,7 @@
+ 	 * against string vulnerabilities
+ 	 */
+ 	__stack_chk_guard &= ~(0xFFULL << 8);
++	hes_early_line(0, "D9 32 MACHINE STARTUP");
+ 	machine_startup(args);
+ }
+ 
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2253,7 +2253,7 @@
+ #else
+ 	static_memory_end = physmap_base + mem_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE); // worst possible case for block alignment
+ 	physmap_end = physmap_base + real_phys_size + (PTOV_TABLE_SIZE * ARM_TT_TWIG_SIZE);
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 17 ARM VM OUTSIDE INIT"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 17 ARM VM OUTSIDE INIT"); }
+ 	arm_vm_outside_init();
+ 	if (arm_vm_outside_end != 0) {
+ 		/*
+@@ -2320,11 +2320,11 @@
+ 	 * to trampoline to KVA. this requires only 3 pages to stay resident.
+ 	 */
+ 	first_avail_phys = avail_start = args->topOfKernelData;
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 18 ARM VM EXCLUDED INIT"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 18 ARM VM EXCLUDED INIT"); }
+ 	arm_vm_excluded_init(args);
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 19 ARM REPLACE IDENTITY MAP"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 19 ARM REPLACE IDENTITY MAP"); }
+ 	{ extern void hes_trace_end(void); hes_trace_end(); }
+ 	arm_replace_identity_map();
+ #endif
+@@ -2506,7 +2506,7 @@
+ 	vm_prelink_sdata = segPRELINKDATAB;
+ 	vm_prelink_edata = segPRELINKDATAB + segSizePRELINKDATA;
+ 
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 20 ARM VM PROT INIT"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 20 ARM VM PROT INIT"); }
+ 	arm_vm_prot_init(args);
+ 
+ 	/*
+@@ -2547,11 +2547,12 @@
+ 	kasan_init();
+ #endif /* KASAN */
+ 
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 21 ARM VM PHYSMAP INIT"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 21 ARM VM PHYSMAP INIT"); }
+ 	arm_vm_physmap_init(args);
+-	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D8 22 SET MMU TTB ALTERNATE"); }
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 22 SET MMU TTB ALTERNATE"); }
++	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, "D9 23 TTBR1 SET - RETIRING TTBR0"); }
+ 	{ extern void hes_trace_end(void); hes_trace_end(); }
+-	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+ 
+ #if XNU_MONITOR
+ 	ml_enable_monitor();
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -223,6 +223,7 @@
+ static inline void
+ kernel_bootstrap_log(const char *message)
+ {
++	{ extern void hes_early_line(unsigned, const char *); hes_early_line(0, message); }
+ 	boot_progress_stage(message);
+ 	if ((startup_debug & STARTUP_DEBUG_VERBOSE) &&
+ 	    startup_phase >= STARTUP_SUB_KPRINTF) {

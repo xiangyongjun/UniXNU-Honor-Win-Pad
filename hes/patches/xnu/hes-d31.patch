@@ -1,0 +1,106 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -4977,6 +4977,28 @@
+  * called on exporting object instance
+  */
+ 
++extern "C" {
++void hes_early_line(unsigned, const char *);
++volatile unsigned hes_img4_start;
++volatile unsigned hes_img4_load = 0xffffffffU;
++volatile unsigned hes_img4_aes;
++static thread_t hes_img4_thread;
++static char hes_img4_wait[48];
++void hes_img4_status(void);
++void hes_img4_status(void)
++{
++	extern volatile uint32_t armdt_platform_defaults_count;
++	char msg[78];
++	snprintf(msg, sizeof(msg), "IMG4 LOAD %X DEFAULTS %u START %u AES MATCH %u",
++	    hes_img4_load, armdt_platform_defaults_count, hes_img4_start, hes_img4_aes);
++	hes_early_line(0, msg);
++	if (hes_img4_wait[0]) {
++		snprintf(msg, sizeof(msg), "IMG4 WAIT %s", hes_img4_wait);
++		hes_early_line(0, msg);
++	}
++}
++}
++
+ bool
+ IOService::startCandidate( IOService * service )
+ {
+@@ -5118,7 +5140,18 @@
+ 	service->__patchProperties();
+ #endif /* DEBUG || DEVELOPMENT */
+ 
++	bool hes_image = !strcmp(service->getMetaClass()->getClassName(), "AppleImage4");
++	if (hes_image) {
++		hes_img4_thread = current_thread();
++		hes_img4_start = 1;
++		hes_early_line(0, "IMG4 START ENTER");
++	}
+ 	ok = service->start(this);
++	if (hes_image) {
++		hes_img4_start = ok ? 2 : 3;
++		hes_img4_thread = nullptr;
++		hes_early_line(0, ok ? "IMG4 START OK" : "IMG4 START FAILED");
++	}
+ 
+ 	if (recordTime) {
+ 		clock_get_uptime(&endTime);
+@@ -6723,6 +6756,15 @@
+ 		return NULL;
+ 	}
+ 
++	bool hes_tracking = current_thread() == hes_img4_thread;
++	OSString *hes_key = OSDynamicCast(OSString, matching->getObject(gIOProviderClassKey));
++	bool hes_aes = hes_key && hes_key->isEqualTo("IOAESAccelerator");
++	if (hes_aes) hes_img4_aes = 1;
++	if (hes_tracking) {
++		OSString *r = OSDynamicCast(OSString, matching->getObject(gIOResourceMatchKey));
++		strlcpy(hes_img4_wait, r ? r->getCStringNoCopy() :
++		    (hes_key ? hes_key->getCStringNoCopy() : "OTHER"), sizeof(hes_img4_wait));
++	}
+ 	result = NULL;
+ 	cancelArgs.ref = &result;
+ 	cancelArgs.canceled = false;
+@@ -6811,6 +6853,8 @@
+ 		notify->remove(); // dequeues
+ 	}
+ 
++	if (hes_aes) hes_img4_aes = result ? 2 : 3;
++	if (hes_tracking) hes_img4_wait[0] = 0;
+ 	OSSafeReleaseNULL(cancellationHandler);
+ 
+ 	return result;
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -38,6 +38,7 @@
+ #include <libkern/c++/OSKext.h>
+ 
+ extern "C" void hes_early_line(unsigned, const char *);
++extern "C" volatile unsigned hes_img4_load;
+ extern "C" void hes_registers(const char *, uint64_t, uint64_t, uint64_t);
+ 
+ extern "C" {
+@@ -889,6 +890,9 @@
+ 				rootName[3] = 0;                                                                /* Build root name */
+ 				// A memory disk has no hardware provider to trigger IOKit matching.
+ 				if (xchar == 0) {
++					hes_early_line(0, "IMG4 REQUEST MATCH");
++					hes_img4_load = (unsigned)OSKext::loadKextWithIdentifier(
++					    "com.apple.security.AppleImage4", false, true, kOSKextExcludeNone, kOSKextExcludeNone);
+ 					hes_early_line(0, "MD0 FOUND - START STORAGE");
+ 					OSReturn storage = OSKext::loadKextWithIdentifier(
+ 					    "com.apple.iokit.IOStorageFamily", false, true);
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -2005,6 +2005,8 @@
+ 		snprintf(msg, sizeof(msg), "AES KAT %u IO %u REGISTER %u", native_aes_kat_status,
+ 		    native_aes_interface_status, native_aes_registered);
+ 		hes_early_line(0, msg);
++		extern void hes_img4_status(void);
++		hes_img4_status();
+ 		snprintf(msg, sizeof(msg), "HANDLER %s", namestring);
+ 		hes_early_line(0, msg);
+ 	}

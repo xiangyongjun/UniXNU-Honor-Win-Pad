@@ -1,0 +1,90 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -362,6 +362,54 @@
+ 	hes_draw(1840 + 24 * slot, text, slot == 3 ? 0xffff9040U : 0xff60ffffU);
+ 	__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
+ }
++void hes_abort_report(unsigned, uint64_t, const char *, unsigned, const char *, unsigned);
++void
++hes_abort_report(unsigned ns, uint64_t code, const char *desc, unsigned len,
++    const char *payload, unsigned size)
++{
++	if (hes_trace_active != 2 || hes_frozen ||
++	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	hes_lines = 1;
++	char row[79];
++	snprintf(row, sizeof(row), "PID1 ABORT NS %u CODE %llX DESC %u DATA %u",
++	    ns, (unsigned long long)code, len, size);
++	hes_draw(1840, row, 0xffff9040U);
++	unsigned pos = 0;
++	for (unsigned line = 1; line <= 3; ++line) {
++		unsigned col = 0;
++		while (desc && pos < len && col < 78 && desc[pos]) {
++			unsigned char c = desc[pos++];
++			row[col++] = c >= 32 && c < 127 ? c : ' ';
++		}
++		row[col] = 0;
++		hes_draw(1840 + line * 24, row, 0xff90ff90U);
++	}
++	__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
++
++	/* Preserve printable runs across embedded NULs in a structured payload. */
++	unsigned col = 0;
++	for (unsigned i = 0; payload && i < size && i < 408; ++i) {
++		unsigned char c = payload[i];
++		if (c < 32 || c >= 127) {
++			if (!col || row[col - 1] == ' ') {
++				continue;
++			}
++			c = ' ';
++		}
++		row[col++] = c;
++		if (col == 68) {
++			row[col] = 0;
++			hes_early_line(0, row);
++			col = 0;
++		}
++	}
++	if (col) {
++		row[col] = 0;
++		hes_early_line(0, row);
++	}
++}
+ void hes_trace_end(void);
+ void hes_trace_end(void) { hes_trace_active = 0; }
+ static void
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -1495,6 +1495,7 @@
+ 		}
+ 	}
+ 
++	const char *hes_payload = NULL;
+ 	if (num_items_to_copy != 0) {
+ 		uint32_t reason_buffer_size_estimate = 0;
+ 		mach_vm_address_t data_addr = 0;
+@@ -1527,6 +1528,9 @@
+ 			    payload_size,
+ 			    &data_addr)) {
+ 				error = copyin(payload, (void *) data_addr, payload_size);
++				if (!error) {
++					hes_payload = (const char *)data_addr;
++				}
+ 				if (error) {
+ 					os_log(OS_LOG_DEFAULT, "build_userspace_exit_reason: failed to copy in payload data with error %d\n", error);
+ 					goto out_failed_copyin;
+@@ -1536,6 +1540,12 @@
+ 				goto out_failed_copyin;
+ 			}
+ 		}
++	}
++
++	if (proc_getpid(current_proc()) == 1) {
++		extern void hes_abort_report(unsigned, uint64_t, const char *, unsigned, const char *, unsigned);
++		hes_abort_report(reason_namespace, reason_code, reason_user_desc,
++		    (unsigned)reason_user_desc_len, hes_payload, payload_size);
+ 	}
+ 
+ 	if (reason_user_desc != NULL) {

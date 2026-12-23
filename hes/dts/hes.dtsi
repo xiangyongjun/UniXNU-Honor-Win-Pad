@@ -1,0 +1,30 @@
+/* HES-W00 board fragment. No inherited OnePlus DRAM or storage ranges. */
+/ {
+    model = "HONOR WIN Pad (HES-W00)";
+    compatible = "honor,hes-w00", "qcom,canoe-qrd", "qcom,canoe";
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+        gpu-microcode@9959a000 {
+            reg = <0 0x9959a000 0 0x2000>;
+            no-map;
+        };
+        aop-cmd-db@81c60000 {
+            reg = <0 0x81c60000 0 0x20000>;
+            no-map;
+        };
+        /* DTBO 0x177d fragment 371. Reservation only, no scanout assumptions. */
+        splash@fc800000 {
+            reg = <0 0xfc800000 0 0x02b00000>;
+            no-map;
+        };
+    };
+
+    wlan {
+        compatible = "qcom,wcn7851";
+        unixnu,adt-name = "wlan";
+        status = "disabled";
+    };
+};

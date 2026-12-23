@@ -1,0 +1,94 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -473,6 +473,22 @@
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
+ 
++	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
++	movz x16, #23568
++	movk x16, #64838, lsl #16
++	movz w17, #33023
++	movk w17, #65280, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
++
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+ 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
+@@ -628,10 +644,43 @@
+ 
+ 	b Lbootstrap_tables_ready
+ Lbootstrap_tables_exhausted:
++
++	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
++	movz x16, #23424
++	movk x16, #64838, lsl #16
++	movz w17, #0
++	movk w17, #65535, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
++93: b 93b
+ 	// MMU is still off. Stop with the offending cursor/end preserved for
+ 	// the early debugger rather than corrupting memory or forging a map.
+ 	b Lbootstrap_tables_exhausted
+ Lbootstrap_tables_ready:
++
++	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
++	movz x16, #23424
++	movk x16, #64838, lsl #16
++	movz w17, #65280
++	movk w17, #65535, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+@@ -759,6 +808,24 @@
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
++	cbnz x21, 94f
++
++	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
++	movz x16, #23280
++	movk x16, #64838, lsl #16
++	movz w17, #255
++	movk w17, #65535, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
++94:
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0

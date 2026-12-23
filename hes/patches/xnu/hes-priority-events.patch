@@ -1,0 +1,65 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -85,23 +85,31 @@
+ char hes_abort_detail[256];
+ unsigned hes_abort_state;
+ /* Nonblocking boot flight recorder. Only copy fixed records while holding the gate. */
+-static char hes_records[256][96];
+-static unsigned hes_gate, hes_in, hes_out;
++struct hes_events {
++	unsigned head, tail;
++	char records[256][96];
++};
++static struct hes_events hes_normal, hes_important;
++static unsigned hes_gate;
+ unsigned hes_drops;
+ void hes_record(const char *);
+ unsigned hes_take(char *);
+ void
+ hes_record(const char *s)
+ {
++	bool urgent = !strncmp(s, "OD ", 3) || !strncmp(s, "ABORT ", 6) || !strncmp(s, "BT ", 3) ||
++	    !strncmp(s, "AKS ", 4) || !strncmp(s, "SHIM ", 5) || !strncmp(s, "EN0 ", 4) ||
++	    !strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5) || !strncmp(s, "REASON ", 7);
++	struct hes_events *q = urgent ? &hes_important : &hes_normal;
+ 	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) {
+ 		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);
+ 		return;
+ 	}
+-	if (hes_in - hes_out >= 256) {
+-		hes_out++;
++	if (q->head - q->tail >= 256) {
++		q->tail++;
+ 		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);
+ 	}
+-	char *dst = hes_records[hes_in++ & 255];
++	char *dst = q->records[q->head++ & 255];
+ 	memset(dst, 0, 96);
+ 	strlcpy(dst, s, 96);
+ 	__atomic_store_n(&hes_gate, 0, __ATOMIC_RELEASE);
+@@ -111,9 +119,10 @@
+ {
+ 	unsigned id = 0;
+ 	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) return 0;
+-	if (hes_out != hes_in) {
+-		memcpy(dst, hes_records[hes_out & 255], 96);
+-		id = ++hes_out;
++	struct hes_events *q = hes_important.head != hes_important.tail ? &hes_important : &hes_normal;
++	if (q->head != q->tail) {
++		memcpy(dst, q->records[q->tail & 255], 96);
++		id = (++q->tail & 0x1fffffff) | (q == &hes_important ? 0x20000000 : 0);
+ 	}
+ 	__atomic_store_n(&hes_gate, 0, __ATOMIC_RELEASE);
+ 	return id;
+@@ -234,7 +243,10 @@
+ 		    (unsigned)code, payload ? (unsigned)uthread->uu_arg[0] : 0,
+ 		    payload ? (unsigned long long)uthread->uu_arg[1] : 0ULL);
+ 		hes_record(line);
+-		if (reason[0]) hes_record(reason);
++		if (reason[0]) {
++			snprintf(line, sizeof(line), "REASON %d %.74s", pid, reason);
++			hes_record(line);
++		}
+ 		typedef uintptr_t hes_pc_t __kernel_data_semantics;
+ 		hes_pc_t pcs[12] = {0};
+ 		struct backtrace_user_info inf = BTUINFO_INIT;

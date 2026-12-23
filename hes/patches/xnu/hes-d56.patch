@@ -1,0 +1,52 @@
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -797,6 +797,26 @@
+ }
+ 
+ /* D55: keep the active dictionary conversion tied to its calling thread. */
++/* D56: bounded diagnostic checksum, never used for signature decisions. */
++static unsigned
++hes_blob_fingerprint(const CS_GenericBlob *blob)
++{
++	if (!blob) {
++		return 0;
++	}
++	unsigned size = ntohl(blob->length);
++	if (size < sizeof(*blob) || size > 4096) {
++		return 0;
++	}
++	const unsigned char *bytes = (const unsigned char *)blob;
++	unsigned sum = 1, acc = 0;
++	for (unsigned i = 0; i < size; i++) {
++		sum = (sum + bytes[i]) % 65521U;
++		acc = (acc + sum) % 65521U;
++	}
++	return (acc << 16) | sum;
++}
++
+ struct hes_copy_slot {
+ 	uintptr_t owner;
+ 	char label[64];
+@@ -813,7 +833,7 @@
+ 			return hes_copies[i - 1].label;
+ 		}
+ 	}
+-	return "D55 NO ACTIVE COPY";
++	return "D56 NO ACTIVE COPY";
+ }
+ 
+ void *
+@@ -833,10 +853,10 @@
+ 		    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+ 			slot = &hes_copies[i];
+ 			const unsigned char *h = csblob->csb_cdhash;
+-			snprintf(slot->label, sizeof(slot->label), "D55 CD %02X%02X%02X%02X%02X%02X XML %u DER %u",
++			snprintf(slot->label, sizeof(slot->label), "D56 CD %02X%02X%02X%02X%02X%02X XML %08X DER %08X",
+ 			    h[0], h[1], h[2], h[3], h[4], h[5],
+-			    csblob->csb_entitlements_blob ? (unsigned)ntohl(csblob->csb_entitlements_blob->length) : 0U,
+-			    csblob->csb_der_entitlements_blob ? (unsigned)ntohl(csblob->csb_der_entitlements_blob->length) : 0U);
++			    hes_blob_fingerprint(csblob->csb_entitlements_blob),
++			    hes_blob_fingerprint(csblob->csb_der_entitlements_blob));
+ 			break;
+ 		}
+ 	}

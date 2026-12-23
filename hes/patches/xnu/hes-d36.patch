@@ -1,0 +1,57 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -93,7 +93,7 @@
+ 			char msg[72];
+ 			snprintf(msg, sizeof(msg), "PID1 MACH %u TRAP %d", n, trap);
+ 			hes_user_row(0, msg);
+-			if (n <= 128) hes_early_line(0, msg);
++			if (n <= 128 || (n >= 270 && n <= 512)) hes_early_line(0, msg);
+ 		}
+ 	}
+ }
+@@ -170,13 +170,15 @@
+ 	pid = proc_pid(proc);
+ 	static unsigned events;
+ 	unsigned seq = pid == 1 ? __atomic_add_fetch(&events, 1, __ATOMIC_RELAXED) : 0;
+-	int report = seq && (seq <= 1024 || !(seq & 255));
++	/* D35 stopped showing individual BSD calls before launchd startup. */
++	int detail = seq >= 1650 && seq <= 4096;
++	int report = seq && (seq <= 1024 || detail || !(seq & 255));
+ 	if (report) {
+ 		char msg[72];
+ 		snprintf(msg, sizeof(msg), "PID1 BSD %u CALL %u TID %llu", seq, (unsigned)code,
+ 		    (unsigned long long)thread_tid(current_thread()));
+ 		hes_user_row(1, msg);
+-		if (seq <= 256 || !(seq & 255)) {
++		if (seq <= 256 || detail || !(seq & 255)) {
+ 			snprintf(msg, sizeof(msg), "IN %u %u %s", seq, (unsigned)code, syscallnames[syscode]);
+ 			hes_early_line(0, msg);
+ 		}
+@@ -240,12 +242,26 @@
+ 		char msg[72];
+ 		snprintf(msg, sizeof(msg), "PID1 RETURN %u CALL %u ERR %d", seq, (unsigned)code, error);
+ 		hes_user_row(2, msg);
+-		if (seq <= 256 || !(seq & 255)) {
++		if (seq <= 256 || detail || !(seq & 255)) {
+ 			char ret[72];
+ 			snprintf(ret, sizeof(ret), "OUT %u ERR %d %s", seq, error, syscallnames[syscode]);
+ 			hes_early_line(0, ret);
+ 		}
+ 		if (error) {
++			if (detail && error == ENOENT && (code == SYS_open ||
++			    code == SYS_access || code == SYS_lstat64 || code == SYS_stat64 ||
++			    code == SYS_readlink || code == SYS_execve || code == SYS_posix_spawn)) {
++				char path[96] = { 0 };
++				unsigned slot = code == SYS_posix_spawn ? 1 : 0;
++				size_t copied = 0;
++				int status = copyinstr((user_addr_t)uthread->uu_arg[slot],
++				    path, sizeof(path), &copied);
++				if (status == 0 || status == ENAMETOOLONG) {
++					path[sizeof(path) - 1] = 0;
++					snprintf(msg, sizeof(msg), "MISS %u %u %.52s", seq, (unsigned)code, path);
++					hes_early_line(0, msg);
++				}
++			}
+ 			hes_user_row(3, msg);
+ 		}
+ 	}

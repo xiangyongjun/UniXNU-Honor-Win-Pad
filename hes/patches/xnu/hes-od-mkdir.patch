@@ -1,0 +1,81 @@
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -8892,24 +8892,42 @@
+ 	}
+ 
+ 	if (vnode_compound_mkdir_available(dvp)) {
+ 		error = lookup_validate_creation_path(cnp->cn_ndp);
+ 		if (error) {
++		if (error == EPERM || error == EACCES || error == EROFS) {
++			extern void hes_record(const char *);
++			char row[80];
++			snprintf(row, sizeof(row), "OD mkdir path pid=%d err=%d", vfs_context_pid(ctx), error);
++			hes_record(row);
++		}
+ 			goto out;
+ 		}
+ 	}
+ 
+ #if CONFIG_MACF
+ 	error = mac_vnode_check_create(ctx,
+ 	    dvp, cnp, vap);
+ 	if (error) {
++		if (error == EPERM || error == EACCES || error == EROFS) {
++			extern void hes_record(const char *);
++			char row[80];
++			snprintf(row, sizeof(row), "OD mkdir mac pid=%d err=%d", vfs_context_pid(ctx), error);
++			hes_record(row);
++		}
+ 		goto out;
+ 	}
+ #endif
+ 
+ 	/* authorize addition of a directory to the parent */
+ 	if ((error = vnode_authorize(dvp, NULL, KAUTH_VNODE_ADD_SUBDIRECTORY, ctx)) != 0) {
++		if (error == EPERM || error == EACCES || error == EROFS) {
++			extern void hes_record(const char *);
++			char row[80];
++			snprintf(row, sizeof(row), "OD mkdir auth pid=%d err=%d", vfs_context_pid(ctx), error);
++			hes_record(row);
++		}
+ 		goto out;
+ 	}
+ 
+ out:
+ 	return error;
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -10599,10 +10599,16 @@
+ 	nd.ni_flag = NAMEI_COMPOUNDMKDIR;
+ 
+ continue_lookup:
+ 	error = nameiat(&nd, fd);
+ 	if (error) {
++		if (error == EPERM || error == EACCES || error == EROFS) {
++			extern void hes_record(const char *);
++			char row[80];
++			snprintf(row, sizeof(row), "OD mkdir lookup pid=%d err=%d", vfs_context_pid(ctx), error);
++			hes_record(row);
++		}
+ 		return error;
+ 	}
+ 	dvp = nd.ni_dvp;
+ 	vp = nd.ni_vp;
+ 
+@@ -10655,10 +10661,16 @@
+ 
+ 	/*
+ 	 * make the directory
+ 	 */
+ 	if ((error = vn_create(dvp, &vp, &nd, vap, 0, 0, NULL, ctx)) != 0) {
++		if (error == EPERM || error == EACCES || error == EROFS) {
++			extern void hes_record(const char *);
++			char row[80];
++			snprintf(row, sizeof(row), "OD mkdir create pid=%d err=%d", vfs_context_pid(ctx), error);
++			hes_record(row);
++		}
+ 		if (error == EKEEPLOOKING) {
+ 			nd.ni_vp = vp;
+ 			goto continue_lookup;
+ 		}
+ 

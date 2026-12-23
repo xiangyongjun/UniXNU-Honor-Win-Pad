@@ -1,0 +1,48 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -300,6 +300,28 @@
+ 			}
+ 			hes_user_row(3, msg);
+ 		}
++	}
++	/* D61: display the fixed RAM probe's short Bash output. */
++	if (pid > 1 && !strcmp(child_name, "bash") &&
++	    (code == SYS_write || code == SYS_write_nocancel) &&
++	    (uthread->uu_arg[0] == 1 || uthread->uu_arg[0] == 2)) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char buf[64] = { 0 }, line[79];
++		unsigned n = error ? 0 : (unsigned)uthread->uu_rval[0];
++		if (n >= sizeof(buf)) {
++			n = sizeof(buf) - 1;
++		}
++		if (n && !copyin((user_addr_t)uthread->uu_arg[1], buf, n)) {
++			for (unsigned i = 0; i < n; i++) {
++				if (buf[i] < 32 || buf[i] > 126) {
++					buf[i] = ' ';
++				}
++			}
++			snprintf(line, sizeof(line), "D61 FD%u %s", (unsigned)uthread->uu_arg[0], buf);
++		} else {
++			snprintf(line, sizeof(line), "D61 BASH WRITE ERR %d N %u", error, n);
++		}
++		hes_spawn_row(uthread->uu_arg[0] == 1 ? 8 : 10, line);
+ 	}
+ 	/* D60: report stdout completion without copying user buffers. */
+ 	if (pid > 1 && !strcmp(child_name, "echo") && uthread->uu_arg[0] == 1 &&
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1764,6 +1764,14 @@
+ 		    (rv >> 8) & 255, rv & 127, (unsigned)rv);
+ 		hes_spawn_row(5, line);
+ 	}
++	/* D61: retain the final shell status. */
++	if (proc_getpid(p) > 1 && !strcmp(p->p_comm, "bash")) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char line[79];
++		snprintf(line, sizeof(line), "D61 BASH PID %d EXIT %d SIG %d RAW %X",
++		    proc_getpid(p), (rv >> 8) & 255, rv & 127, (unsigned)rv);
++		hes_spawn_row(9, line);
++	}
+ 	/* D60: use the final image name, not an assumed PID. */
+ 	if (proc_getpid(p) > 1 && (!strcmp(p->p_comm, "echo") || !strcmp(p->p_comm, "xpcproxy"))) {
+ 		extern void hes_spawn_row(unsigned, const char *);

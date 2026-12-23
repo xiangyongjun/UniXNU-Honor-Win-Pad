@@ -1,0 +1,70 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -81,7 +81,7 @@
+ #endif
+ 
+ extern const char *syscallnames[];
+-unsigned hes_pid1_seq, hes_pid1_fcntl;
++unsigned hes_pid1_seq, hes_pid1_fcntl, hes_pid1_code, hes_gui_events, hes_message_ready; char hes_first_message[391];
+ extern void hes_early_line(unsigned, const char *);
+ extern void hes_user_row(unsigned, const char *);
+ void hes_mach_event(struct proc *, int);
+@@ -206,6 +206,7 @@
+ 	/* D35 stopped showing individual BSD calls before launchd startup. */
+ 	if (seq) {
+ 		extern unsigned hes_pid1_seq;
++		__atomic_store_n(&hes_pid1_code, (unsigned)code, __ATOMIC_RELAXED);
+ 		__atomic_store_n(&hes_pid1_seq, seq, __ATOMIC_RELAXED);
+ 	}
+ 	if (seq == 1900) {
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5656,6 +5656,11 @@
+ 			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
+ 			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
+ 			    !strcmp(image_name, "Setup Assistant")) {
++				extern unsigned hes_gui_events;
++				unsigned bit = !strcmp(image_name, "WindowServer") ? 0 :
++				    !strcmp(image_name, "loginwindow") ? 1 : !strcmp(image_name, "Finder") ? 2 :
++				    !strcmp(image_name, "Dock") ? 3 : 4;
++				__atomic_fetch_or(&hes_gui_events, 1u << (bit + 0), __ATOMIC_RELAXED);
+ 				char line[78];
+ 				snprintf(line, sizeof(line), "EXEC %s PID %d", image_name, proc_getpid(p));
+ 				hes_early_line(0, line);
+@@ -6308,6 +6313,11 @@
+ 			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
+ 			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
+ 			    !strcmp(image_name, "Setup Assistant")) {
++				extern unsigned hes_gui_events;
++				unsigned bit = !strcmp(image_name, "WindowServer") ? 0 :
++				    !strcmp(image_name, "loginwindow") ? 1 : !strcmp(image_name, "Finder") ? 2 :
++				    !strcmp(image_name, "Dock") ? 3 : 4;
++				__atomic_fetch_or(&hes_gui_events, 1u << (bit + 0), __ATOMIC_RELAXED);
+ 				char line[78];
+ 				snprintf(line, sizeof(line), "EXEC %s PID %d", image_name, proc_getpid(p));
+ 				hes_early_line(0, line);
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1770,6 +1770,11 @@
+ 		if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
+ 		    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
+ 		    !strcmp(image_name, "Setup Assistant")) {
++			extern unsigned hes_gui_events;
++			unsigned bit = !strcmp(image_name, "WindowServer") ? 0 :
++			    !strcmp(image_name, "loginwindow") ? 1 : !strcmp(image_name, "Finder") ? 2 :
++			    !strcmp(image_name, "Dock") ? 3 : 4;
++			__atomic_fetch_or(&hes_gui_events, 1u << (bit + 5), __ATOMIC_RELAXED);
+ 			char line[78];
+ 			snprintf(line, sizeof(line), "EXIT %s PID %d CODE %d SIG %d", image_name, proc_getpid(p), (rv >> 8) & 255, rv & 127);
+ 			hes_early_line(0, line);
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1262,6 +1262,8 @@
+ 	  extern void hes_registers(const char *, uint64_t, uint64_t, uint64_t);
+ 	  static unsigned hes_first_panic;
+ 	  if (!__atomic_exchange_n(&hes_first_panic, 1, __ATOMIC_RELAXED)) {
++		  extern unsigned hes_gui_events;
++		  __atomic_fetch_or(&hes_gui_events, 1u << 15, __ATOMIC_RELAXED);
+ 		  hes_early_line(1, panic_format_str);
+ 		  hes_registers("FIRST CALLER FLAGS", panic_caller, reason, panic_options_mask);
+ 		  if (panic_args && panic_format_str) {

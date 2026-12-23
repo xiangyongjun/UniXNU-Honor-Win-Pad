@@ -1,0 +1,101 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -351,6 +351,24 @@
+ 		hes_draw(1840 + i * 24, hes_output[i], 0xff90ff90U);
+ 	__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
+ }
++static unsigned hes_spawn_visible;
++void hes_spawn_row(unsigned, const char *);
++void
++hes_spawn_row(unsigned slot, const char *text)
++{
++	if (slot >= 4 || hes_trace_active != 2 || hes_frozen ||
++	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	if (slot == 0) {
++		__atomic_store_n(&hes_spawn_visible, 1, __ATOMIC_RELEASE);
++		for (unsigned i = 1; i < 4; i++) {
++			hes_draw(1948 + 24 * i, "PENDING", 0xffddddddU);
++		}
++	}
++	hes_draw(1948 + 24 * slot, text, 0xffffff60U);
++	__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
++}
+ void hes_user_row(unsigned slot, const char *text);
+ void
+ hes_user_row(unsigned slot, const char *text)
+@@ -460,7 +478,7 @@
+ 	}
+ 	dst[pos] = 0;
+ 	if (hes_trace_active == 2) {
+-		for (unsigned i = 0; i < 10 && i < seq; i++) {
++		for (unsigned i = 0; i < (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE) ? 6U : 10U) && i < seq; i++) {
+ 			hes_draw(2164 - 24 * i, hes_history[(seq - i) % 10], i ? 0xffddddddU : 0xff60ffffU);
+ 		}
+ 	} else {
+@@ -514,6 +532,9 @@
+ void
+ hes_panic_rows(const char *text)
+ {
++	if (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE)) {
++		return;
++	}
+ 	if (hes_trace_active != 2) {
+ 		return;
+ 	}
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2078,6 +2078,12 @@
+ 	 */
+ 	boot_progress_process_stage(proc_getpid(p),p->p_name,"exec load_machfile enter");
+ 	lret = load_machfile(imgp, mach_header, thread, &map, &load_result);
++	if ((imgp->ip_flags & IMGPF_SPAWN) && proc_getpid(current_proc()) == 1) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char row[79];
++		snprintf(row, sizeof(row), "MACH LOAD %d", (int)lret);
++		hes_spawn_row(3, row);
++	}
+ 	if (proc_getpid(p) == 1) {
+ 		extern void hes_early_line(unsigned, const char *);
+ 		char msg[64];
+@@ -3029,6 +3035,12 @@
+ 
+ again:
+ 	error = namei(ndp);
++	if ((imgp->ip_flags & IMGPF_SPAWN) && proc_getpid(current_proc()) == 1) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char row[79];
++		snprintf(row, sizeof(row), "TARGET %d %.60s", error, excpath);
++		hes_spawn_row(1, row);
++	}
+ 	if (error) {
+ 		if (error == ERESTART) {
+ 			error = EINTR;
+@@ -4394,6 +4406,8 @@
+ 		int rc = copyinstr(uap->path, path, sizeof(path), &copied);
+ 		path[sizeof(path) - 1] = 0;
+ 		snprintf(hes_msg, sizeof(hes_msg), "\nSPAWN %d %s", rc, path);
++		extern void hes_spawn_row(unsigned, const char *);
++		hes_spawn_row(0, hes_msg + 1);
+ 		hes_console_bytes(hes_msg, (unsigned)strlen(hes_msg));
+ 	}
+ 	user_addr_t pid = uap->pid;
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -4147,7 +4147,14 @@
+ 	/* init the namei data to point the file user's program name */
+ 	NDINIT(ndp, LOOKUP, OP_OPEN, FOLLOW | LOCKLEAF, UIO_SYSSPACE, CAST_USER_ADDR_T(path), ctx);
+ 
+-	if ((error = namei(ndp)) != 0) {
++	error = namei(ndp);
++	if ((imgp->ip_flags & IMGPF_SPAWN) && proc_getpid(current_proc()) == 1) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char row[79];
++		snprintf(row, sizeof(row), "DYLD %d %.60s", error, path);
++		hes_spawn_row(2, row);
++	}
++	if (error != 0) {
+ 		if (error == ENOENT) {
+ 			error = LOAD_ENOENT;
+ 		} else {

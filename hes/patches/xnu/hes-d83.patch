@@ -1,0 +1,89 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -521,5 +521,5 @@
+  * smc2 and BR_WDT_STATUS from UniXNU/UniXNU-sheng, package/BootReset.c
+  * and BootResetCore.h at 632d260efe314b07a481d260367b4d4984a2c4b2.
+- * HES diagnostic uses only the status query. */
++ * D83 also uses BR_WDT_PING from the same header. */
+ static uint64_t hes_sheng_smc2(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t *r2) {
+   register uint64_t x0 __asm__("x0") = fid, x1 __asm__("x1") = a1, x2 __asm__("x2") = a2, x3 __asm__("x3") = 0;
+@@ -530,13 +530,36 @@
+ }
+ 
++/* D83: sheng inherited timer path. Never arm or reconfigure a timer. */
++static unsigned hes_pings, hes_before, hes_after, hes_result = ~0u;
++int hes_service_inherited_timer(void);
++int
++hes_service_inherited_timer(void)
++{
++    uint64_t before = 0, after = 0;
++    uint64_t rc = hes_sheng_smc2(0x86000006u, 0, 0, &before);
++    if (!rc) {
++        rc = hes_sheng_smc2(0x86000007u, 0, 0, NULL);
++    }
++    if (!rc) {
++        rc = hes_sheng_smc2(0x86000006u, 0, 0, &after);
++    }
++    __atomic_store_n(&hes_before, (unsigned)before, __ATOMIC_RELAXED);
++    __atomic_store_n(&hes_after, (unsigned)after, __ATOMIC_RELAXED);
++    __atomic_store_n(&hes_result, (unsigned)rc, __ATOMIC_RELEASE);
++    if (rc) {
++        return 0;
++    }
++    __atomic_add_fetch(&hes_pings, 1, __ATOMIC_RELEASE);
++    return 1;
++}
++
+ static void
+ hes_watchdog_sample(char *out, unsigned size, const char *label)
+ {
+-    uint64_t ticks, freq, since = 0;
+-    __asm__ volatile("isb; mrs %0, cntvct_el0; mrs %1, cntfrq_el0" : "=r"(ticks), "=r"(freq));
+-    uint64_t status = hes_sheng_smc2(0x86000006u, 0, 0, &since);
+-    snprintf(out, size, "%s CNT %llu RC %08X X2 %016llX", label,
+-        (unsigned long long)(freq ? ticks / freq : 0), (unsigned)status,
+-        (unsigned long long)since);
++    unsigned count = __atomic_load_n(&hes_pings, __ATOMIC_ACQUIRE);
++    unsigned rc = __atomic_load_n(&hes_result, __ATOMIC_ACQUIRE);
++    snprintf(out, size, "%s PING %u RC %08X PRE %u POST %u", label, count, rc,
++        __atomic_load_n(&hes_before, __ATOMIC_RELAXED),
++        __atomic_load_n(&hes_after, __ATOMIC_RELAXED));
+ }
+ 
+@@ -545,5 +568,5 @@
+ {
+ 	char sample[79];
+-	if (scan == 2044 && text && !strncmp(text, "D82 SEC ", 8)) {
++	if (scan == 2044 && text && !strncmp(text, "D83 ", 4)) {
+ 		hes_watchdog_sample(sample, sizeof(sample), text);
+ 		text = sample;
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -38,4 +38,16 @@
+ #include <libkern/c++/OSKext.h>
+ 
++#include <kern/thread.h>
++extern "C" int hes_service_inherited_timer(void);
++/* Adapted from UniXNU-sheng package/BootReset.c wdt_thread (MIT). */
++static void
++hes_timer_thread(void *, wait_result_t)
++{
++    while (hes_service_inherited_timer()) {
++        IOSleep(10000);
++    }
++    thread_terminate(current_thread());
++}
++
+ extern "C" void hes_early_line(unsigned, const char *);
+ extern "C" volatile unsigned hes_img4_load;
+@@ -919,4 +931,10 @@
+ 					} else {
+ 						hes_early_line(0, "HFS START OK");
++                        static bool started;
++                        thread_t timer;
++                        if (!started && kernel_thread_start(hes_timer_thread, NULL, &timer) == KERN_SUCCESS) {
++                            started = true;
++                            thread_deallocate(timer);
++                        }
+ 					}
+ 				}

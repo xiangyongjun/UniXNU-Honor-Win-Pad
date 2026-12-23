@@ -1,0 +1,12 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -102,7 +102,8 @@
+ void
+ hes_record(const char *s)
+ {
+-	bool urgent = !strncmp(s, "OD ", 3) || !strncmp(s, "ABORT ", 6) || !strncmp(s, "BT ", 3) ||
++	bool urgent = !strncmp(s, "MAP ", 4) || !strncmp(s, "GPU ", 4) || !strncmp(s, "MARK ", 5) || !strncmp(s, "VM ", 3) ||
++	    !strncmp(s, "OD ", 3) || !strncmp(s, "ABORT ", 6) || !strncmp(s, "BT ", 3) ||
+ 	    !strncmp(s, "AKS ", 4) || !strncmp(s, "SHIM ", 5) || !strncmp(s, "EN0 ", 4) ||
+ 	    !strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5) || !strncmp(s, "REASON ", 7);
+ 	struct hes_events *q = urgent ? &hes_important : &hes_normal;

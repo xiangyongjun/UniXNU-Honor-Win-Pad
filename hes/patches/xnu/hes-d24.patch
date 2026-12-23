@@ -1,0 +1,43 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -10463,6 +10463,13 @@
+ 	 * which is unexpected but security framework does not
+ 	 * approve of exec, kill and return immediately.
+ 	 */
++	if (proc_getpid(p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[72];
++		snprintf(msg, sizeof(msg), "PID1 MAC RC %d PLATFORM %u SDK %X",
++		    imgp->ip_mac_return, (unsigned)proc_platform(p), (unsigned)proc_sdk(p));
++		hes_early_line(0, msg);
++	}
+ 	if (imgp->ip_mac_return != 0) {
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+@@ -10483,6 +10490,8 @@
+ 	/* call the launch constraints hook */
+ 	os_reason_t launch_constraint_reason;
+ 	if ((error = mac_proc_check_launch_constraints(p, imgp, &launch_constraint_reason)) != 0) {
++		extern void hes_early_line(unsigned, const char *);
++		hes_early_line(0, "LAUNCH CONSTRAINT FAILURE");
+ 		signature_failure_reason = launch_constraint_reason;
+ 		goto done;
+ 	}
+@@ -10495,6 +10504,8 @@
+ 		if ((imgp->ip_csflags & CS_RESTRICT || proc_issetugid(p)) &&
+ 		    !(imgp->ip_csflags & CS_REQUIRE_LV) &&
+ 		    (imgp->ip_subsystem_root_path != NULL)) {
++			extern void hes_early_line(unsigned, const char *);
++			hes_early_line(0, "SUBSYSTEM ROOT REFUSED");
+ 			signature_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_SECURITY_POLICY);
+ 			error = EACCES;
+ 			goto done;
+@@ -10642,6 +10653,8 @@
+ 		 */
+ 
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec process signature enter");
++		extern void hes_early_line(unsigned, const char *);
++		hes_early_line(0, "PROCESS SIGNATURE MACHINE CHECK");
+ 		error = proc_process_signature(p, &signature_failure_reason);
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,error ? "exec process signature REFUSED" : "exec process signature accepted");
+ 	}

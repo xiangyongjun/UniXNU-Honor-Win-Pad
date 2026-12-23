@@ -1,0 +1,41 @@
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -1393,6 +1393,38 @@
+     CTLTYPE_STRUCT | CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED | CTLFLAG_ANYBODY,
+     NULL, 0, sysctl_progressoptions, "S,vc_progress_user_options", "");
+ 
++
++// HES D101: a non-waiting snapshot of published services only.
++static int
++hes_service_present(const char *name)
++{
++	auto match = IOService::serviceMatching(name);
++	if (!match) {
++		return -1;
++	}
++	auto service = IOService::copyMatchingService(match.get());
++	if (!service) {
++		return 0;
++	}
++	return 1;
++}
++
++static int
++sysctl_hes_display SYSCTL_HANDLER_ARGS
++{
++	char snapshot[64];
++	snprintf(snapshot, sizeof(snapshot), "R%d P%d FB%d DISP%d ACC%d",
++	    hes_service_present("IOResources"),
++	    hes_service_present("IOPlatformExpertDevice"),
++	    hes_service_present("IOFramebuffer"),
++	    hes_service_present("IODisplay"),
++	    hes_service_present("IOAccelerator"));
++	return sysctl_io_string(req, snapshot, 0, 0, NULL);
++}
++
++static SYSCTL_PROC(_kern, OID_AUTO, hes_display,
++    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED,
++    NULL, 0, sysctl_hes_display, "A", "HES published graphics services");
+ 
+ static int
+ sysctl_wakereason SYSCTL_HANDLER_ARGS

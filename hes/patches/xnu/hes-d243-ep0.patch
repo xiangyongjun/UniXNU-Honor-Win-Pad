@@ -1,0 +1,53 @@
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -1277,15 +1277,19 @@
+ }
+ 
+ extern "C" void hes_reg_mark243(void *, unsigned, unsigned);
++static bool hesControlSegment243(void *);
++static void hesControlResult243(unsigned, void *, UInt32 *);
+ 
+ IOReturn
+ IODMACommand::genIOVMSegments(UInt64 *offsetP,
+     void   *segmentsP,
+     UInt32 *numSegmentsP)
+ {
++	bool control = hesControlSegment243(__builtin_return_address(0));
+ 	hes_reg_mark243(__builtin_return_address(0), 0x778, 2);
+ 	IOReturn result = genIOVMSegments(kWalkClient, clientOutputSegment, (void *) fOutSeg,
+ 	           offsetP, segmentsP, numSegmentsP);
++	if (control) hesControlResult243(result, segmentsP, numSegmentsP);
+ 	hes_reg_mark243(__builtin_return_address(0), 0x778, result ? 8u | (((unsigned)result & 0xffffu) << 8) : 4u);
+ 	return result;
+ }
+@@ -1791,3 +1795,30 @@
+     if (sink && (original & 255u))
+         sink(8u + __builtin_ctz(original & 255u), original >> 8);
+ }
++
++// Filter the shared control-TRB call site, independent of event ring marks.
++// Capture the first call only. Never send a bus address to the display.
++static bool hesControlSegment243(void *ret)
++{
++    unsigned base = hes_caller243();
++    if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base - 0x1cb18u)
++        return false;
++    HesDmaSink243 sink = __atomic_load_n(&hesDmaSink243, __ATOMIC_ACQUIRE);
++    static unsigned claimed;
++    if (!sink || __atomic_exchange_n(&claimed, 1u, __ATOMIC_RELAXED)) return false;
++    sink(16, 0xcd01);
++    return true;
++}
++static void hesControlResult243(unsigned result, void *segments, UInt32 *count)
++{
++    HesDmaSink243 sink = __atomic_load_n(&hesDmaSink243, __ATOMIC_ACQUIRE);
++    if (!sink) return;
++    unsigned word = 0x4000;
++    if (result) word = 0x8000 | (result & 0x7fff);
++    else if (segments && count && *count == 1) {
++        UInt64 len;
++        __builtin_memcpy(&len, (const char *)segments + sizeof(UInt64), sizeof(len));
++        word = 0x2000 | (unsigned)(len > 0x1fff ? 0x1fff : len);
++    }
++    sink(17, word);
++}

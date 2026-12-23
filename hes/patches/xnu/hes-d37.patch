@@ -1,0 +1,77 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -171,6 +171,10 @@
+ 	static unsigned events;
+ 	unsigned seq = pid == 1 ? __atomic_add_fetch(&events, 1, __ATOMIC_RELAXED) : 0;
+ 	/* D35 stopped showing individual BSD calls before launchd startup. */
++	if (seq == 1900) {
++		extern void hes_watch_init_task(void);
++		hes_watch_init_task();
++	}
+ 	int detail = seq >= 1650 && seq <= 4096;
+ 	int report = seq && (seq <= 1024 || detail || !(seq & 255));
+ 	if (report) {
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10888,3 +10888,61 @@
+ 
+ 	task_unlock(task);
+ }
++
++#include <kern/thread_call.h>
++#include <kern/misc_protos.h>
++
++static thread_call_t hes_watch_call;
++
++static void
++hes_sample_init_task(thread_call_param_t arg, __unused thread_call_param_t unused)
++{
++	extern void hes_early_line(unsigned, const char *);
++	task_t task = (task_t)arg;
++	static unsigned sample;
++	struct hes_sample {
++		uint64_t tid;
++		unsigned state, hint, bsd, mach;
++	} rows[6];
++	unsigned count = 0;
++	thread_t th;
++	task_lock(task);
++	queue_iterate(&task->threads, th, thread_t, task_threads) {
++		if (count < 6) {
++			rows[count] = (struct hes_sample){ th->thread_id, (unsigned)th->state,
++			    thread_get_block_hint(th), th->syscalls_unix, th->syscalls_mach };
++		}
++		count++;
++	}
++	task_unlock(task);
++	char msg[72];
++	snprintf(msg, sizeof(msg), "PID1 SAMPLE %u THREADS %u", ++sample, count);
++	hes_early_line(0, msg);
++	for (unsigned i = 0; i < count && i < 6; i++) {
++		snprintf(msg, sizeof(msg), "TID %llu STATE %X WAIT %X BSD %u MACH %u",
++		    (unsigned long long)rows[i].tid, rows[i].state, rows[i].hint,
++		    rows[i].bsd, rows[i].mach);
++		hes_early_line(0, msg);
++	}
++	if (sample < 3) {
++		uint64_t deadline;
++		clock_interval_to_deadline(7, NSEC_PER_SEC, &deadline);
++		thread_call_enter_delayed(hes_watch_call, deadline);
++	} else {
++		task_deallocate(task);
++	}
++}
++
++void hes_watch_init_task(void);
++void
++hes_watch_init_task(void)
++{
++	task_t task = current_task();
++	hes_watch_call = thread_call_allocate(hes_sample_init_task, task);
++	if (hes_watch_call) {
++		task_reference(task);
++		uint64_t deadline;
++		clock_interval_to_deadline(3, NSEC_PER_SEC, &deadline);
++		thread_call_enter_delayed(hes_watch_call, deadline);
++	}
++}

@@ -50,3 +50,21 @@ __pycache__/
 .env
 local.toml
 unixnu.local.toml
+
+# HES board workspace, local dependencies and private inputs
+/private/
+/upstream/
+/NativeMetal/
+/iceland/
+/sheng/
+/ShengHidInput/
+/UniXNU-sm8850-common/
+/IOHIDFamily/
+/Snapdragon-Hackintosh/
+/xnu/
+/hes/.cache/
+*.password
+*.jsonl
+*.nmpack
+*.nmir3
+platform-seed

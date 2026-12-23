@@ -1,0 +1,46 @@
+--- a/iokit/Kernel/IOInterruptEventSource.cpp
++++ b/iokit/Kernel/IOInterruptEventSource.cpp
+@@ -266,7 +266,16 @@
+ 		IOFreeType(reserved, ExpansionData);
+ 	}
+ 
++	void *expected = this;
++	__atomic_compare_exchange_n(&hesEventTarget243, &expected, (void *)nullptr,
++	    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+ 	super::free();
++}
++
++extern "C" void hes_loop_remove243(void *, unsigned);
++extern "C" void hes_loop_remove243(void *source, unsigned bits)
++{
++	hesEventMark243(source, bits);
+ }
+ 
+ void
+--- a/iokit/Kernel/IOWorkLoop.cpp
++++ b/iokit/Kernel/IOWorkLoop.cpp
+@@ -210,6 +210,8 @@
+ 	return me;
+ }
+ 
++extern "C" void hes_loop_remove243(void *, unsigned);
++
+ void
+ IOWorkLoop::releaseEventChain(LIBKERN_CONSUMED IOEventSource *eventChain)
+ {
+@@ -228,6 +230,7 @@
+ 			next->retain();
+ 		}
+ #endif
++		hes_loop_remove243(event, 32);
+ 		event->setWorkLoop(NULL);
+ 		event->setNext(NULL);
+ 		event->release();
+@@ -664,6 +667,7 @@
+ 				}
+ 			}
+ 
++			hes_loop_remove243(inEvent, 64);
+ 			inEvent->setWorkLoop(NULL);
+ 			inEvent->setNext(NULL);
+ 			inEvent->release();

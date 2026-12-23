@@ -1,0 +1,42 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -81,6 +81,8 @@
+ #endif
+ 
+ extern const char *syscallnames[];
++unsigned hes_ws_state, hes_ws_count, hes_ws_abort_state;
++char hes_ws_line[96], hes_ws_abort[96];
+ unsigned hes_pid1_seq, hes_pid1_fcntl, hes_pid1_code, hes_gui_events, hes_message_ready; char hes_first_message[391];
+ char hes_abort_detail[256];
+ unsigned hes_abort_state;
+@@ -244,6 +246,10 @@
+ 		    payload ? (unsigned long long)uthread->uu_arg[1] : 0ULL);
+ 		hes_record(line);
+ 		if (reason[0]) {
++			if (!strcmp(proc->p_comm, "WindowServer") && __sync_bool_compare_and_swap(&hes_ws_abort_state, 0, 1)) {
++				snprintf(hes_ws_abort, sizeof(hes_ws_abort), "%d %.82s", pid, reason);
++				__atomic_store_n(&hes_ws_abort_state, 2, __ATOMIC_RELEASE);
++			}
+ 			snprintf(line, sizeof(line), "REASON %d %.74s", pid, reason);
+ 			hes_record(line);
+ 		}
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1763,6 +1763,17 @@
+ 
+ 	assert(p->p_exit_reason == OS_REASON_NULL);
+ 	p->p_exit_reason = exit_reason;
++	if (!strcmp(p->p_comm, "WindowServer")) {
++		extern unsigned hes_ws_state, hes_ws_count;
++		extern char hes_ws_line[96];
++		__atomic_add_fetch(&hes_ws_count, 1, __ATOMIC_RELAXED);
++		if (__sync_bool_compare_and_swap(&hes_ws_state, 0, 1)) {
++			snprintf(hes_ws_line, sizeof(hes_ws_line), "WS PID %d STATUS %d SIG %d NS %u CODE %llx",
++			    proc_getpid(p), (rv >> 8) & 255, rv & 127, exit_reason ? exit_reason->osr_namespace : 0u,
++			    exit_reason ? (unsigned long long)exit_reason->osr_code : 0ULL);
++			__atomic_store_n(&hes_ws_state, 2, __ATOMIC_RELEASE);
++		}
++	}
+ 	if (proc_getpid(p) < 256 || (rv & 127)) {
+ 		extern void hes_record(const char *);
+ 		char line[96];

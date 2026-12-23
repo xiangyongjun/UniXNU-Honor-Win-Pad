@@ -1,0 +1,51 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -82,6 +82,8 @@
+ 
+ extern const char *syscallnames[];
+ unsigned hes_pid1_seq, hes_pid1_fcntl, hes_pid1_code, hes_gui_events, hes_message_ready; char hes_first_message[391];
++char hes_abort_detail[256];
++unsigned hes_abort_state;
+ extern void hes_early_line(unsigned, const char *);
+ extern void hes_user_row(unsigned, const char *);
+ void hes_mach_event(struct proc *, int);
+@@ -170,6 +172,22 @@
+ 	}
+ #endif
+ 	pid = proc_pid(proc);
++	/* Record the first child abort before the boot supervisor handles it. */
++	if (pid > 1 && (code == SYS_abort_with_payload ||
++	    ((code == SYS___pthread_kill || code == SYS_kill) && uthread->uu_arg[1] == SIGABRT)) &&
++	    __sync_bool_compare_and_swap(&hes_abort_state, 0, 1)) {
++		char reason[142] = { 0 };
++		if (code == SYS_abort_with_payload && uthread->uu_arg[4]) {
++			size_t copied = 0;
++			(void)copyinstr((user_addr_t)uthread->uu_arg[4], reason, sizeof(reason), &copied);
++			reason[sizeof(reason)-1] = 0;
++		}
++		snprintf(hes_abort_detail, sizeof(hes_abort_detail), "%s pid %d call %u ns %u code %llx %.141s",
++		    proc->p_comm, pid, (unsigned)code,
++		    code == SYS_abort_with_payload ? (unsigned)uthread->uu_arg[0] : 0,
++		    code == SYS_abort_with_payload ? (unsigned long long)uthread->uu_arg[1] : 0ULL, reason);
++		__atomic_store_n(&hes_abort_state, 2, __ATOMIC_RELEASE);
++	}
+ 	/* D50: capture PID 1 before exit or signal delivery, outside signal locks. */
+ 	if (pid == 1 && (code == SYS_abort_with_payload || code == SYS_exit ||
+ 	    ((code == SYS___pthread_kill || code == SYS_kill) && uthread->uu_arg[1] == SIGABRT))) {
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1275,7 +1275,13 @@
+ 			  vsnprintf(first_message, sizeof(first_message), panic_format_str, copy);
+ 			  va_end(copy);
+ 			  extern void hes_panic_rows(const char *);
+-			  memcpy(hes_first_message, first_message, sizeof(first_message));
++			  extern char hes_abort_detail[256];
++			  extern unsigned hes_abort_state;
++			  if (__atomic_load_n(&hes_abort_state, __ATOMIC_ACQUIRE) == 2) {
++				  snprintf(hes_first_message, sizeof(first_message), "%.125s | %.255s", first_message, hes_abort_detail);
++			  } else {
++				  memcpy(hes_first_message, first_message, sizeof(first_message));
++			  }
+ 			  __atomic_store_n(&hes_message_ready, 1, __ATOMIC_RELEASE);
+ 			  hes_panic_rows(first_message);
+ 			  /* D53: collect context only for the late dictionary panic. */

@@ -1,0 +1,39 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -80,6 +80,9 @@
+ extern int mach_trap_count;
+ #endif
+ 
++#include <kdp/kdp_dyld.h>
++unsigned hes_ws_trace_state;
++char hes_ws_trace[3][96];
+ extern const char *syscallnames[];
+ unsigned hes_ws_state, hes_ws_count, hes_ws_abort_state;
+ char hes_ws_line[96], hes_ws_abort[96];
+@@ -254,9 +257,24 @@
+ 			hes_record(line);
+ 		}
+ 		typedef uintptr_t hes_pc_t __kernel_data_semantics;
+-		hes_pc_t pcs[12] = {0};
++		hes_pc_t pcs[16] = {0};
+ 		struct backtrace_user_info inf = BTUINFO_INIT;
+-		unsigned n = backtrace_user(pcs, 12, NULL, &inf);
++		unsigned n = backtrace_user(pcs, 16, NULL, &inf);
++		if (!strcmp(proc->p_comm, "WindowServer") && __sync_bool_compare_and_swap(&hes_ws_trace_state, 0, 1)) {
++			struct user64_dyld_all_image_infos images = {0};
++			user_addr_t addr = task_get_all_image_info_addr(current_task());
++			bool valid = addr && !copyin(addr, &images, sizeof(images)) && images.version >= 15;
++			snprintf(hes_ws_trace[0], 96, "BT PID %d N %u SLIDE %llx BASE %llx", pid, n,
++			    valid ? (unsigned long long)images.sharedCacheSlide : ~0ULL,
++			    valid ? (unsigned long long)images.sharedCacheBaseAddress : 0ULL);
++			for (unsigned j = 0; j < 2; j++) {
++				size_t off = 0;
++				for (unsigned k = 0; k < 8 && 8*j+k < n && off < 95; k++) {
++					off += snprintf(hes_ws_trace[j+1]+off, 96-off, "%llx ", (unsigned long long)pcs[8*j+k]);
++				}
++			}
++			__atomic_store_n(&hes_ws_trace_state, 2, __ATOMIC_RELEASE);
++		}
+ 		for (unsigned i = 0; i < n && i < 12; i += 4) {
+ 			snprintf(line, sizeof(line), "BT %d %u %llx %llx %llx %llx", pid, i,
+ 			    (unsigned long long)pcs[i], (unsigned long long)pcs[i+1],

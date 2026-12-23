@@ -1,0 +1,17 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -124,6 +124,14 @@
+ 	    ((!strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5)) &&
+ 	    (strnstr(s, " WindowServer", 96) || strnstr(s, " loginwindow", 96) ||
+ 	    strnstr(s, " authd", 96) || strnstr(s, " Finder", 96) || strnstr(s, " Dock", 96))));
++	/* Routine lookups should not delay desktop, touch and panic records.
++	 * Preserve actual failures and unknown formats in the critical queue. */
++	if (critical && !strncmp(s, "OD DB ", 6)) {
++		const char *result = strnstr(s, " err=", 96);
++		if (result && (!strcmp(result, " err=0") || !strcmp(result, " err=2"))) {
++			critical = false;
++		}
++	}
+ 	/* Count before contention or eviction can lose a formatted record. */
+ 	if (urgent && strnstr(s, " usermanagerd", 96)) {
+ 		if (!strncmp(s, "EXEC ", 5) && !strcmp(strnstr(s, " usermanagerd", 96), " usermanagerd")) {

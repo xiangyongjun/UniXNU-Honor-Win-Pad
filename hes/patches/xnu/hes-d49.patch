@@ -1,0 +1,60 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -315,4 +315,5 @@
+ /* HES D48: map before panic, never allocate from the panic path. */
+ static volatile uint32_t *hes_restart_reason;
++static void hes_reset_status(const char *);
+ void hes_panic_fastboot(void);
+ void
+@@ -320,21 +321,36 @@
+ {
+ 	uint64_t freq, start, now;
++	char label[] = "D49 FASTBOOT IN 10 S";
++	hes_reset_status(label);
+ 	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+ 	if (!freq || freq > 0xffffffffULL) {
++		hes_reset_status("D49 INVALID TIMER");
+ 		return;
+ 	}
+ 	__asm__ volatile("dsb sy\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(start) :: "memory");
+-	do {
+-		__asm__ volatile("yield\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(now));
+-	} while (now - start < freq * 30ULL);
++	for (unsigned elapsed = 1; elapsed <= 10; elapsed++) {
++		do {
++			__asm__ volatile("yield\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(now));
++		} while (now - start < freq * elapsed);
++		if (elapsed < 10) {
++			label[16] = '0' + (10 - elapsed) / 10;
++			label[17] = '0' + (10 - elapsed) % 10;
++			hes_reset_status(label);
++		}
++	}
+ 	if (!hes_restart_reason) {
++		hes_reset_status("D49 NO IMEM MAP");
+ 		return;
+ 	}
++	hes_reset_status("D49 IMEM WRITE");
+ 	/* Qualcomm IMEM bootloader request. No PMIC or storage writes. */
+ 	*hes_restart_reason = 0x77665500U;
++	__asm__ volatile("dsb sy" ::: "memory");
++	hes_reset_status("D49 IMEM WRITTEN  PSCI RESET");
+ 	__asm__ volatile("dsb sy\n\tmov x0, #9\n\tmovk x0, #0x8400, lsl #16\n\t"
+ 	    "mov x1, xzr\n\tmov x2, xzr\n\tmov x3, xzr\n\tsmc #0"
+ 	    ::: "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
+ 	    "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
++	hes_reset_status("D49 PSCI RETURNED");
+ }
+ 
+@@ -481,4 +497,11 @@
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
++}
++static void
++hes_reset_status(const char *text)
++{
++	if (hes_trace_active == 2 && hes_trace_base) {
++		hes_draw(2260, text, 0xff60ffffU);
++	}
+ }
+ void

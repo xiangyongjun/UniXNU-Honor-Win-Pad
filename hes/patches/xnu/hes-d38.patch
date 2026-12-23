@@ -1,0 +1,22 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -269,6 +269,19 @@
+ 			hes_user_row(3, msg);
+ 		}
+ 	}
++	if ((pid == 1 && code == SYS_posix_spawn) ||
++	    (pid > 1 && (!strcmp(proc->p_comm, "echo") || !strcmp(proc->p_comm, "xpcproxy")))) {
++		extern void hes_console_bytes(const char *, unsigned);
++		static unsigned observed;
++		unsigned bit = pid == 1 ? 1 : !strcmp(proc->p_comm, "xpcproxy") ? 2 :
++		    (code == SYS_write || code == SYS_writev || code == SYS_write_nocancel) ? 8 : 4;
++		if (!(__atomic_fetch_or(&observed, bit, __ATOMIC_RELAXED) & bit)) {
++			char line[78];
++			snprintf(line, sizeof(line), "\nCHILD TEST %s PID %d %s ERR %d",
++			    proc->p_comm, pid, syscallnames[syscode], error);
++			hes_console_bytes(line, (unsigned)strlen(line));
++		}
++	}
+ 	arm_prepare_syscall_return(callp, state, uthread, error);
+ 
+ 	uthread->uu_flag &= ~UT_NOTCANCELPT;

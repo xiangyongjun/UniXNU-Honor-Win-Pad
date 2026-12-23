@@ -1,0 +1,62 @@
+--- a/osfmk/arm/preemption_disable.c
++++ b/osfmk/arm/preemption_disable.c
+@@ -355,6 +355,47 @@
+ 	}
+ }
+ 
++/*
++ * The HES desktop boots the iPhoneOS DEVELOPMENT kernel. Keep measuring
++ * the original 5 ms limit. During diagnosis tolerate a net delay below
++ * two such windows and retain the first overrun for the USB reader.
++ * No new stack walk, allocation, console output or lock in this path.
++ */
++TUNABLE(bool, hes_preempt_trace, "hes-preempt-trace", false);
++unsigned hes_preempt_slow;
++unsigned hes_preempt_first[6];
++
++static inline unsigned
++hes_preempt_pc(uintptr_t ret)
++{
++	uintptr_t pc = VM_KERNEL_UNSLIDE(ret);
++	return pc >= 4 && !(pc & 3) ? (unsigned)(pc - 4) : 0;
++}
++
++static bool
++hes_preempt_observe(const kern_timeout_t *to, uint64_t gross, uint64_t net,
++    uint64_t threshold, uintptr_t restore)
++{
++	if (!hes_preempt_trace || threshold != 120000 || net < threshold ||
++	    net >= 2 * threshold || gross < net || gross > UINT32_MAX) {
++		return false;
++	}
++
++	/* Only the first writer publishes the immutable six-word record.
++	 * A reader observing nonzero net time can read all the other words. */
++	if (__atomic_fetch_add(&hes_preempt_slow, 1u, __ATOMIC_RELAXED) == 0 &&
++	    !__atomic_load_n(&hes_preempt_first[0], __ATOMIC_RELAXED)) {
++		_Static_assert(TO_BT_FRAMES == 3, "HES preemption trace format");
++		hes_preempt_first[1] = (unsigned)gross;
++		for (unsigned i = 0; i < TO_BT_FRAMES; i++) {
++			hes_preempt_first[2 + i] = hes_preempt_pc(to->bt[i]);
++		}
++		hes_preempt_first[5] = hes_preempt_pc(restore);
++		__atomic_store_n(&hes_preempt_first[0], (unsigned)net, __ATOMIC_RELEASE);
++	}
++	return true;
++}
++
+ OS_NOINLINE
+ void
+ _collect_preemption_disable_measurement(void)
+@@ -380,7 +421,11 @@
+ 			goto out;
+ 		}
+ 
+ 		if (__probable(sched_preemption_disable_debug_mode == SCHED_HYGIENE_MODE_PANIC)) {
++			if (hes_preempt_observe(&to, gross_duration, net_duration, threshold,
++			    (uintptr_t)__builtin_return_address(0))) {
++				goto out;
++			}
+ 			kern_timeout_try_panic(KERN_TIMEOUT_PREEMPTION, 0, &to,
+ 			    "preemption disable timeout exceeded:", threshold);
+ 		}

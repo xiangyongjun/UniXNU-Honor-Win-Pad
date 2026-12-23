@@ -1,0 +1,64 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -4980,6 +4980,8 @@
+ extern "C" {
+ void hes_early_line(unsigned, const char *);
+ volatile unsigned hes_img4_start;
++volatile unsigned hes_image4_load = 0xffffffffU;
++static volatile unsigned hes_image4_start;
+ volatile unsigned hes_img4_load = 0xffffffffU;
+ volatile unsigned hes_img4_aes;
+ static thread_t hes_img4_thread;
+@@ -4991,6 +4993,10 @@
+ 	char msg[78];
+ 	snprintf(msg, sizeof(msg), "IMG4 LOAD %X DEFAULTS %u START %u AES MATCH %u",
+ 	    hes_img4_load, armdt_platform_defaults_count, hes_img4_start, hes_img4_aes);
++	hes_early_line(0, msg);
++	extern volatile uint32_t native_aes_completed, native_aes_unsupported_key;
++	snprintf(msg, sizeof(msg), "IMAGE4 LOAD %X START %u AES DONE %u REFUSED %u",
++	    hes_image4_load, hes_image4_start, native_aes_completed, native_aes_unsupported_key);
+ 	hes_early_line(0, msg);
+ 	if (hes_img4_wait[0]) {
+ 		snprintf(msg, sizeof(msg), "IMG4 WAIT %s", hes_img4_wait);
+@@ -5141,12 +5147,21 @@
+ #endif /* DEBUG || DEVELOPMENT */
+ 
+ 	bool hes_image = !strcmp(service->getMetaClass()->getClassName(), "AppleImage4");
++	bool hes_secondary = !strcmp(service->getMetaClass()->getClassName(), "Image4");
++	if (hes_secondary) {
++		hes_image4_start = 1;
++		hes_early_line(0, "IMAGE4 START ENTER");
++	}
+ 	if (hes_image) {
+ 		hes_img4_thread = current_thread();
+ 		hes_img4_start = 1;
+ 		hes_early_line(0, "IMG4 START ENTER");
+ 	}
+ 	ok = service->start(this);
++	if (hes_secondary) {
++		hes_image4_start = ok ? 2 : 3;
++		hes_early_line(0, ok ? "IMAGE4 START OK" : "IMAGE4 START FAILED");
++	}
+ 	if (hes_image) {
+ 		hes_img4_start = ok ? 2 : 3;
+ 		hes_img4_thread = nullptr;
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -39,6 +39,7 @@
+ 
+ extern "C" void hes_early_line(unsigned, const char *);
+ extern "C" volatile unsigned hes_img4_load;
++extern "C" volatile unsigned hes_image4_load;
+ extern "C" void hes_registers(const char *, uint64_t, uint64_t, uint64_t);
+ 
+ extern "C" {
+@@ -893,6 +894,9 @@
+ 					hes_early_line(0, "IMG4 REQUEST MATCH");
+ 					hes_img4_load = (unsigned)OSKext::loadKextWithIdentifier(
+ 					    "com.apple.security.AppleImage4", false, true, kOSKextExcludeNone, kOSKextExcludeNone);
++					hes_early_line(0, "IMAGE4 REQUEST MATCH");
++					hes_image4_load = (unsigned)OSKext::loadKextWithIdentifier(
++					    "com.apple.security.Image4", false, true, kOSKextExcludeNone, kOSKextExcludeNone);
+ 					hes_early_line(0, "MD0 FOUND - START STORAGE");
+ 					OSReturn storage = OSKext::loadKextWithIdentifier(
+ 					    "com.apple.iokit.IOStorageFamily", false, true);

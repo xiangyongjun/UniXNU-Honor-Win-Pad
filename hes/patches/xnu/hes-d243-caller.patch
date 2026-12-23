@@ -1,0 +1,39 @@
+--- a/iokit/Kernel/IOInterruptEventSource.cpp
++++ b/iokit/Kernel/IOInterruptEventSource.cpp
+@@ -571,3 +571,21 @@
+ 	}
+ 	return -1ULL;
+ }
++
++// Only the first matching call site is recorded, relative to this image.
++static unsigned hesCaller243;
++extern "C" unsigned hes_caller243(void);
++extern "C" void hes_record_caller243(void *, void *);
++extern "C" unsigned hes_caller243(void)
++{
++    return __atomic_load_n(&hesCaller243, __ATOMIC_ACQUIRE);
++}
++extern "C" void hes_record_caller243(void *source, void *ret)
++{
++    if (!source || __atomic_load_n(&hesEventTarget243, __ATOMIC_ACQUIRE) != source)
++        return;
++    unsigned delta = (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243);
++    unsigned empty = 0;
++    __atomic_compare_exchange_n(&hesCaller243, &empty, delta, false,
++        __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++}
+--- a/iokit/Kernel/IOWorkLoop.cpp
++++ b/iokit/Kernel/IOWorkLoop.cpp
+@@ -312,9 +312,12 @@
+ 	return controlG->runCommand((void *) mAddEvent, (void *) newEvent);
+ }
+ 
++extern "C" void hes_record_caller243(void *, void *);
++
+ IOReturn
+ IOWorkLoop::removeEventSource(IOEventSource *toRemove)
+ {
++	hes_record_caller243(toRemove, __builtin_return_address(0));
+ 	return controlG->runCommand((void *) mRemoveEvent, (void *) toRemove);
+ }
+ 

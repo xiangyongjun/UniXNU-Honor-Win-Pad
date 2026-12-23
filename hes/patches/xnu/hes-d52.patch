@@ -1,0 +1,33 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -585,21 +585,25 @@
+ void
+ hes_panic_rows(const char *text)
+ {
+-	if (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE)) {
+-		return;
+-	}
++	/* After spawn, use the frozen console rows and preserve the child trace. */
++	const unsigned spawned = __atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE);
++	const unsigned first = spawned ? 1840 : 1948;
++	const unsigned rows = spawned ? 4 : 5;
+ 	if (hes_trace_active != 2) {
+ 		return;
+ 	}
+-	for (unsigned i = 0; i < 5; i++) {
++	for (unsigned i = 0; i < rows; i++) {
+ 		char line[79];
+ 		unsigned n = 0;
++		if (spawned && !*text) {
++			break;
++		}
+ 		while (*text && n < 78) {
+ 			unsigned char c = *text++;
+ 			line[n++] = c >= 32 && c < 127 ? c : ' ';
+ 		}
+ 		line[n] = 0;
+-		hes_draw(1948 + 24 * i, line, 0xffff9040U);
++		hes_draw(first + 24 * i, line, 0xffff9040U);
+ 	}
+ }
+ void arm_static_if_init(boot_args *args);

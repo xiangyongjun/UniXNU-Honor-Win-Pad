@@ -1,0 +1,92 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -81,6 +81,7 @@
+ #endif
+ 
+ extern const char *syscallnames[];
++unsigned hes_pid1_seq, hes_pid1_fcntl;
+ extern void hes_early_line(unsigned, const char *);
+ extern void hes_user_row(unsigned, const char *);
+ void hes_mach_event(struct proc *, int);
+@@ -203,6 +204,10 @@
+ 	static unsigned events;
+ 	unsigned seq = pid == 1 ? __atomic_add_fetch(&events, 1, __ATOMIC_RELAXED) : 0;
+ 	/* D35 stopped showing individual BSD calls before launchd startup. */
++	if (seq) {
++		extern unsigned hes_pid1_seq;
++		__atomic_store_n(&hes_pid1_seq, seq, __ATOMIC_RELAXED);
++	}
+ 	if (seq == 1900) {
+ 		extern void hes_watch_init_task(void);
+ 		hes_watch_init_task();
+--- a/bsd/kern/kern_descrip.c
++++ b/bsd/kern/kern_descrip.c
+@@ -2881,6 +2881,10 @@
+ {
+ 	int fd = uap->fd;
+ 	int cmd = uap->cmd;
++	if (proc_pid(p) == 1) {
++		extern unsigned hes_pid1_fcntl;
++		__atomic_store_n(&hes_pid1_fcntl, (unsigned)cmd, __ATOMIC_RELAXED);
++	}
+ 	struct fileproc *fp;
+ 	struct vnode *vp = NULLVP;      /* for AUDIT_ARG() at end */
+ 	unsigned int oflags, nflags;
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5650,6 +5650,17 @@
+ 
+ 	/* flag exec has occurred, notify only if it has not failed due to FP Key error */
+ 	if (!error && ((p->p_lflag & P_LTERM_DECRYPTFAIL) == 0)) {
++		{
++			extern void hes_early_line(unsigned, const char *);
++			const char *image_name = proc_best_name(p);
++			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
++			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
++			    !strcmp(image_name, "Setup Assistant")) {
++				char line[78];
++				snprintf(line, sizeof(line), "EXEC %s PID %d", image_name, proc_getpid(p));
++				hes_early_line(0, line);
++			}
++		}
+ 		proc_knote(p, NOTE_EXEC);
+ 	}
+ 
+@@ -6291,6 +6302,17 @@
+ 
+ 	/* flag exec has occurred, notify only if it has not failed due to FP Key error */
+ 	if (exec_done && ((p->p_lflag & P_LTERM_DECRYPTFAIL) == 0)) {
++		{
++			extern void hes_early_line(unsigned, const char *);
++			const char *image_name = proc_best_name(p);
++			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
++			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
++			    !strcmp(image_name, "Setup Assistant")) {
++				char line[78];
++				snprintf(line, sizeof(line), "EXEC %s PID %d", image_name, proc_getpid(p));
++				hes_early_line(0, line);
++			}
++		}
+ 		proc_knote(p, NOTE_EXEC);
+ 	}
+ 
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1764,6 +1764,17 @@
+ 		    (rv >> 8) & 255, rv & 127, (unsigned)rv);
+ 		hes_spawn_row(5, line);
+ 	}
++	{
++		extern void hes_early_line(unsigned, const char *);
++		const char *image_name = proc_best_name(p);
++		if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
++		    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
++		    !strcmp(image_name, "Setup Assistant")) {
++			char line[78];
++			snprintf(line, sizeof(line), "EXIT %s PID %d CODE %d SIG %d", image_name, proc_getpid(p), (rv >> 8) & 255, rv & 127);
++			hes_early_line(0, line);
++		}
++	}
+ 	/* D61: retain the final shell status. */
+ 	if (proc_getpid(p) > 1 && !strcmp(p->p_comm, "bash")) {
+ 		extern void hes_spawn_row(unsigned, const char *);

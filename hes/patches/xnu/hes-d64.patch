@@ -1,0 +1,41 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -404,6 +404,38 @@
+ 	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
+ 		return;
+ 	}
++	/* D64: scroll five marked output lines above the shell exit status. */
++	static char terminal[5][79];
++	static const char prefix[] = "D61 FD1 D64 ";
++	if (slot == 8 && text) {
++		unsigned j = 0;
++		while (prefix[j] && text[j] == prefix[j]) {
++			j++;
++		}
++		if (!prefix[j]) {
++			pinned |= 31U;
++			for (unsigned i = 0; i < 4; i++) {
++				for (unsigned k = 0; k < 79; k++) {
++					terminal[i][k] = terminal[i + 1][k];
++				}
++			}
++			unsigned k = 0;
++			while (k < 78 && text[j + k]) {
++				terminal[4][k] = text[j + k];
++				k++;
++			}
++			terminal[4][k] = 0;
++			for (unsigned i = 0; i < 5; i++) {
++				hes_draw(1948 + i * 24, terminal[i], i == 4 ? 0xff60ffffU : 0xff90ff90U);
++			}
++			__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
++			return;
++		}
++	}
++	if (slot == 8 && (pinned & 1U)) {
++		__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
++		return;
++	}
+ 	if (slot >= 8) {
+ 		slot -= 4;
+ 		pinned |= 1U << slot;

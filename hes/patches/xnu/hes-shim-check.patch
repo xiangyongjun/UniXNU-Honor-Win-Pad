@@ -1,0 +1,48 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8763,6 +8763,7 @@
+ #endif
+ 		uint8_t *data = kalloc_data(size ? size : 1, Z_WAITOK);
+ 		int error = data ? native_gpu_addon_inflate(addon + at, packed, data, size) : ENOMEM;
++		int inflate_status = error;
+ 		if (!error) {
+ 			error = native_gpu_addon_write(path, data, size, mode, file_ctx);
+ 			if (error == ENOENT && !(error = native_gpu_addon_parents(p, scratch, path))) {
+@@ -8777,6 +8778,20 @@
+ 			}
+ 		}
+ #endif
++		if (!strcmp(name, "bootshim/apfs_boot_util")) {
++			extern void hes_record(const char *);
++			char event[96];
++			vnode_t check = NULLVP;
++			int readerr = vnode_open(path, FREAD | O_NOFOLLOW, 0, 0, &check, file_ctx);
++			int same = -1;
++			if (!readerr) {
++				if (!inflate_status) same = native_gpu_addon_equal(check, data, size, mode, file_ctx);
++				vnode_close(check, FREAD, file_ctx);
++			}
++			snprintf(event, sizeof(event), "SHIM inflate=%d write=%d read=%d match=%d bytes=%llu",
++			    inflate_status, error, readerr, same, (unsigned long long)size);
++			hes_record(event);
++		}
+ 		if (data) {
+ 			kfree_data(data, size ? size : 1);
+ 		}
+@@ -9769,6 +9784,16 @@
+ 	    "/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs_checkseal",
+ 	    "/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs_boot_util", &native_owner_boot_shim_stage,
+ 	    &native_owner_boot_shim_status);
++	extern void hes_record(const char *);
++	vnode_t origin = NULLVP, visible = NULLVP;
++	int srcerr = vnode_lookup("/private/var/ngpu/bootshim/apfs_boot_util", 0, &origin, vfs_context_current());
++	int dsterr = vnode_lookup("/System/Library/Filesystems/apfs.fs/Contents/Resources/apfs_boot_util", 0, &visible, vfs_context_current());
++	char event[96];
++	snprintf(event, sizeof(event), "SHIM src=%d dst=%d same_vnode=%d addon_errno=%d", srcerr, dsterr,
++	    !srcerr && !dsterr && origin == visible, native_gpu_addon_error);
++	hes_record(event);
++	if (!srcerr) vnode_put(origin);
++	if (!dsterr) vnode_put(visible);
+ 	printf("owner Data: apfs_boot_util shim stage %d, status %d\n", native_owner_boot_shim_stage, native_owner_boot_shim_status);
+ }
+ 

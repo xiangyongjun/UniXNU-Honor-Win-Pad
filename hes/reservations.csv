@@ -1,0 +1,11 @@
+overlay_node,status,base,bytes,end_exclusive
+/fragment@97/__overlay__/dsm_partition_1_region@84a00000,disabled,,,dynamic or unspecified
+/fragment@97/__overlay__/dsm_partition_2_region@89f00000,disabled,,,dynamic or unspecified
+/fragment@97/__overlay__/mpss_region@8aa00000,disabled,,,dynamic or unspecified
+/fragment@97/__overlay__/q6_mpss_dtb_region@99500000,disabled,,,dynamic or unspecified
+/fragment@204/__overlay__/cnss_wlan_region,unspecified,,,dynamic or unspecified
+/fragment@211/__overlay__/cnss_wlan_region,unspecified,,,dynamic or unspecified
+/fragment@225/__overlay__/cnss_wlan_region,unspecified,,,dynamic or unspecified
+/fragment@371/__overlay__/splash_region,unspecified,0xfc800000,0x2b00000,0xff300000
+/fragment@371/__overlay__/demura_region_0,unspecified,0x0,0x0,placeholder
+/fragment@371/__overlay__/demura_region_1,unspecified,0x0,0x0,placeholder

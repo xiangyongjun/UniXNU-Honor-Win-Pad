@@ -1,0 +1,12 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -383,7 +383,8 @@
+ void
+ hes_registers(const char *tag, uint64_t a, uint64_t b, uint64_t c)
+ {
+-	if (!hes_trace_active) {
++	static unsigned captured;
++	if (!hes_trace_active || __atomic_exchange_n(&captured, 1, __ATOMIC_RELAXED)) {
+ 		return;
+ 	}
+ 	char buf[79];

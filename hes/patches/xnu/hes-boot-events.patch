@@ -1,0 +1,183 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -84,6 +84,40 @@
+ unsigned hes_pid1_seq, hes_pid1_fcntl, hes_pid1_code, hes_gui_events, hes_message_ready; char hes_first_message[391];
+ char hes_abort_detail[256];
+ unsigned hes_abort_state;
++/* Nonblocking boot flight recorder. Only copy fixed records while holding the gate. */
++static char hes_records[256][96];
++static unsigned hes_gate, hes_in, hes_out;
++unsigned hes_drops;
++void hes_record(const char *);
++unsigned hes_take(char *);
++void
++hes_record(const char *s)
++{
++	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) {
++		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);
++		return;
++	}
++	if (hes_in - hes_out >= 256) {
++		hes_out++;
++		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);
++	}
++	char *dst = hes_records[hes_in++ & 255];
++	memset(dst, 0, 96);
++	strlcpy(dst, s, 96);
++	__atomic_store_n(&hes_gate, 0, __ATOMIC_RELEASE);
++}
++unsigned
++hes_take(char *dst)
++{
++	unsigned id = 0;
++	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) return 0;
++	if (hes_out != hes_in) {
++		memcpy(dst, hes_records[hes_out & 255], 96);
++		id = ++hes_out;
++	}
++	__atomic_store_n(&hes_gate, 0, __ATOMIC_RELEASE);
++	return id;
++}
+ extern void hes_early_line(unsigned, const char *);
+ extern void hes_user_row(unsigned, const char *);
+ void hes_mach_event(struct proc *, int);
+@@ -187,6 +221,30 @@
+ 		    code == SYS_abort_with_payload ? (unsigned)uthread->uu_arg[0] : 0,
+ 		    code == SYS_abort_with_payload ? (unsigned long long)uthread->uu_arg[1] : 0ULL, reason);
+ 		__atomic_store_n(&hes_abort_state, 2, __ATOMIC_RELEASE);
++	}
++	if (pid > 1 && (pid < 128 || (!strcmp(proc->p_comm, "WindowServer") || !strcmp(proc->p_comm, "loginwindow"))) && (code == SYS_abort_with_payload ||
++	    ((code == SYS___pthread_kill || code == SYS_kill) && uthread->uu_arg[1] == SIGABRT))) {
++		char line[96], reason[96] = {0};
++		bool payload = code == SYS_abort_with_payload;
++		if (payload && uthread->uu_arg[4]) {
++			size_t n = 0;
++			(void)copyinstr((user_addr_t)uthread->uu_arg[4], reason, sizeof(reason)-1, &n);
++		}
++		snprintf(line, sizeof(line), "ABORT %d %s %u ns %u code %llx", pid, proc->p_comm,
++		    (unsigned)code, payload ? (unsigned)uthread->uu_arg[0] : 0,
++		    payload ? (unsigned long long)uthread->uu_arg[1] : 0ULL);
++		hes_record(line);
++		if (reason[0]) hes_record(reason);
++		typedef uintptr_t hes_pc_t __kernel_data_semantics;
++		hes_pc_t pcs[12] = {0};
++		struct backtrace_user_info inf = BTUINFO_INIT;
++		unsigned n = backtrace_user(pcs, 12, NULL, &inf);
++		for (unsigned i = 0; i < n && i < 12; i += 4) {
++			snprintf(line, sizeof(line), "BT %d %u %llx %llx %llx %llx", pid, i,
++			    (unsigned long long)pcs[i], (unsigned long long)pcs[i+1],
++			    (unsigned long long)pcs[i+2], (unsigned long long)pcs[i+3]);
++			hes_record(line);
++		}
+ 	}
+ 	/* D50: capture PID 1 before exit or signal delivery, outside signal locks. */
+ 	if (pid == 1 && (code == SYS_abort_with_payload || code == SYS_exit ||
+@@ -274,6 +332,63 @@
+ 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
+ 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
+ 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
++	if (!strcmp(child_name, "apfs_boot_util") && (code == SYS_renameatx_np ||
++	    code == SYS_mkdirat || code == SYS_openat || code == SYS_fstatat64)) {
++		char msg[96];
++		snprintf(msg, sizeof(msg), "OD seed %d %s err=%d", pid, syscallnames[syscode], error);
++		hes_record(msg);
++	}
++	if (!strcmp(child_name, "opendirectoryd")) {
++		int arg = -1;
++		switch (code) {
++		case SYS_openat: case SYS_openat_nocancel: case SYS_openat_dprotected_np:
++		case SYS_getattrlistat: case SYS_readlinkat: case SYS_fstatat64: arg = 1; break;
++		case SYS_open: case SYS_open_nocancel: case SYS_open_dprotected_np:
++		case SYS_stat64: case SYS_lstat64: case SYS_getattrlist:
++		case SYS_readlink: case SYS_access: arg = 0; break;
++		}
++		char odpath[256] = {0}, msg[96];
++		const char *label = NULL;
++		if (arg >= 0) {
++			size_t copied = 0;
++			int rc = copyinstr((user_addr_t)uthread->uu_arg[arg], odpath, sizeof(odpath)-1, &copied);
++			if (!rc) {
++				if (strnstr(odpath, "dslocal", sizeof(odpath))) label = "dslocal";
++				else if (!strncmp(odpath, "/System/Library/OpenDirectory/", 30)) label = odpath+30;
++				else if (strnstr(odpath, "OpenDirectory/", sizeof(odpath))) label = "OD override";
++				else if (!strcmp(odpath, "Search.plist") || !strcmp(odpath, "Local.plist")) label = odpath;
++			}
++		}
++		if (label || (error && (code == SYS_mmap || code == SYS_map_with_linking_np || code == SYS_fcntl)) ||
++		    (arg >= 0 && (error == EACCES || error == EPERM || error == EIO))) {
++			static unsigned od_count;
++			if (__atomic_fetch_add(&od_count, 1, __ATOMIC_RELAXED) < 128) {
++				snprintf(msg, sizeof(msg), "OD %d %s err=%d %.58s", pid, syscallnames[syscode], error, label ? label : "other");
++				hes_record(msg);
++			}
++		}
++	}
++	static unsigned hes_mac_success;
++	bool sample_mac = code == SYS___mac_syscall && (error || !strcmp(child_name, "opendirectoryd") ||
++	    !strcmp(child_name, "applekeystored") || !strcmp(child_name, "WindowServer") || !strcmp(child_name, "loginwindow") ||
++	    __atomic_fetch_add(&hes_mac_success, 1, __ATOMIC_RELAXED) < 32);
++	if (pid > 0 && (pid < 128 || (!strcmp(child_name, "WindowServer") || !strcmp(child_name, "loginwindow"))) && (code == SYS_mount || code == SYS_unmount ||
++	    code == SYS_posix_spawn || code == SYS_execve || sample_mac ||
++	    (error && (!strncmp(child_name, "mount", 5) || !strncmp(child_name, "apfs", 4) || !strcmp(child_name, "applekeystored") || ((!strcmp(child_name, "WindowServer") || !strcmp(child_name, "loginwindow")) && error != ENOENT && error != EAGAIN && error != EINTR))))) {
++		char path[64] = {0}, line[96];
++		int arg = -1;
++		switch (code) {
++		case SYS_mount: case SYS_posix_spawn: case SYS_openat: case SYS_openat_nocancel: arg = 1; break;
++		case SYS___mac_syscall: case SYS_open: case SYS_open_nocancel: case SYS_unmount: case SYS_access:
++		case SYS_execve: case SYS_stat64: case SYS_lstat64: case SYS_fsctl: arg = 0; break;
++		}
++		if (arg >= 0) {
++			size_t copied = 0;
++			(void)copyinstr((user_addr_t)uthread->uu_arg[arg], path, sizeof(path)-1, &copied);
++		}
++		snprintf(line, sizeof(line), "%d %.16s %s err=%d %.60s", pid, child_name, syscallnames[syscode], error, path);
++		if (error != ENOENT || !strnstr(path, "FeatureFlags/", sizeof(path))) hes_record(line);
++	}
+ 
+ #if CONFIG_MACF
+ skip_syscall:
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -5653,6 +5653,12 @@
+ 		{
+ 			extern void hes_early_line(unsigned, const char *);
+ 			const char *image_name = proc_best_name(p);
++			extern void hes_record(const char *);
++			if (proc_getpid(p) < 256) {
++				char event[96];
++				snprintf(event, sizeof(event), "EXEC %d %s", proc_getpid(p), image_name);
++				hes_record(event);
++			}
+ 			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
+ 			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
+ 			    !strcmp(image_name, "Setup Assistant")) {
+@@ -6310,6 +6316,12 @@
+ 		{
+ 			extern void hes_early_line(unsigned, const char *);
+ 			const char *image_name = proc_best_name(p);
++			extern void hes_record(const char *);
++			if (proc_getpid(p) < 256) {
++				char event[96];
++				snprintf(event, sizeof(event), "EXEC %d %s", proc_getpid(p), image_name);
++				hes_record(event);
++			}
+ 			if (!strcmp(image_name, "WindowServer") || !strcmp(image_name, "loginwindow") ||
+ 			    !strcmp(image_name, "Finder") || !strcmp(image_name, "Dock") ||
+ 			    !strcmp(image_name, "Setup Assistant")) {
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1749,6 +1749,14 @@
+ 
+ 	assert(p->p_exit_reason == OS_REASON_NULL);
+ 	p->p_exit_reason = exit_reason;
++	if (proc_getpid(p) < 256 || (rv & 127)) {
++		extern void hes_record(const char *);
++		char line[96];
++		snprintf(line, sizeof(line), "EXIT %d %s status=%d sig=%d ns=%u code=%llx", proc_getpid(p), p->p_comm,
++		    (rv >> 8) & 255, rv & 127, exit_reason ? exit_reason->osr_namespace : 0u,
++		    exit_reason ? (unsigned long long)exit_reason->osr_code : 0ULL);
++		hes_record(line);
++	}
+ 
+ 	p->p_lflag |= P_LEXIT;
+ 	p->p_xstat = rv;

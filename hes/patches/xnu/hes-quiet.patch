@@ -1,0 +1,201 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -596,6 +596,17 @@
+ 	/* Stop routine trace writes once the presenter owns the framebuffer.
+ 	 * Retain frozen fault output and the panic/reset rows. */
+ 	extern unsigned hes_gui_events;
++    /* Late mapping covers [0xa00000,0xca8000) of the 5760-byte pitch framebuffer. */
++    if (hes_trace_active == 2 && (scan < 1821 || scan > 2284)) return;
++
++#ifdef HES_QUIET_BOOT
++    // Still execute watchdog sampling, suppress only framebuffer output.
++    if (scan == 2044 && text && !strncmp(text, "D87 ", 4)) {
++        char ignored[79];
++        hes_watchdog_sample(ignored, sizeof(ignored), text);
++    }
++    if (scan != 2260 && !__atomic_load_n(&hes_frozen, __ATOMIC_RELAXED)) return;
++#endif
+ 	if (scan < 2190 && !__atomic_load_n(&hes_frozen, __ATOMIC_RELAXED) &&
+ 	    (__atomic_load_n(&hes_gui_events, __ATOMIC_ACQUIRE) & (1u << 10)))
+ 		return;
+@@ -830,7 +838,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd465940UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xffff8000U;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -841,7 +853,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd4658b0UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xff80ff00U;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -851,7 +867,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd465700UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xff00ffffU;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -864,7 +884,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd465670UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xffffffffU;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -879,7 +903,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd4655e0UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xff00ff00U;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -894,7 +922,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd465820UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xff8888ffU;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+@@ -904,7 +936,11 @@
+ 	for (unsigned int y = 0; y < 24; y++) {
+ 		volatile uint32_t *row = (volatile uint32_t *)(0xfd465790UL + 5760UL*y);
+ 		for (unsigned int x = 0; x < 24; x++) {
++#ifdef HES_QUIET_BOOT
++			(void)row;
++#else
+ 			row[x] = 0xffff8080U;
++#endif
+ 		}
+ 	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -482,6 +482,7 @@
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
+ 	movz x16, #23568
+ 	movk x16, #64838, lsl #16
+@@ -497,6 +498,7 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ 
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
+@@ -654,6 +656,7 @@
+ 	b Lbootstrap_tables_ready
+ Lbootstrap_tables_exhausted:
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
+ 	movz x16, #23424
+ 	movk x16, #64838, lsl #16
+@@ -669,12 +672,14 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ 93: b 93b
+ 	// MMU is still off. Stop with the offending cursor/end preserved for
+ 	// the early debugger rather than corrupting memory or forging a map.
+ 	b Lbootstrap_tables_exhausted
+ Lbootstrap_tables_ready:
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
+ 	movz x16, #23424
+ 	movk x16, #64838, lsl #16
+@@ -690,6 +695,7 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ #if defined(XNU_ARM64_16K_PAGES) && XNU_ARM64_16K_PAGES
+ 	// TTBR0 L1[0] already points at the identity L2. Use the final free
+ 	// bootstrap page for L3, mapping only the diagnostic 2 MiB as device.
+@@ -877,6 +883,7 @@
+ 
+ 	cbnz x21, 94f
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	// HES D5, MMU off. D4 confirmed 1440x2304 BGRA at 0xfc800000.
+ 	movz x16, #23280
+ 	movk x16, #64838, lsl #16
+@@ -892,6 +899,7 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ 94:
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+@@ -899,6 +907,7 @@
+ 	isb		sy
+ 	cbnz x21, 95f
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	movz x16, #23136
+ 	movk x16, #64838, lsl #16
+ 	movz w17, #65535
+@@ -913,6 +922,7 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ 95:
+ 
+ #if !VMAPPLE
+@@ -981,6 +991,7 @@
+ 
+ 	// HES D6: cold path only
+ 
++#if defined(HES_EARLY_PIXEL_TRACE) && !defined(HES_QUIET_BOOT)
+ 	movz x16, #22992
+ 	movk x16, #64838, lsl #16
+ 	movz w17, #65535
+@@ -995,6 +1006,7 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#endif
+ 	// Return to arm_init()
+ 	ret
+ 

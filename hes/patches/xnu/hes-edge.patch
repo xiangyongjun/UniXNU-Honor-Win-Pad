@@ -1,0 +1,36 @@
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -1402,7 +1402,20 @@
+ 
+ 	os_atomic_store(&clutch_bucket_group->scbg_timeshare_tick, 0, relaxed);
+ 	os_atomic_store(&clutch_bucket_group->scbg_pri_shift, INT8_MAX, relaxed);
+-	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_boot_pset->pset_id, relaxed);
++	/* HES: adapt sheng's initial placement while retaining XNU spill rules. */
++	pset_id_t preferred = sched_boot_pset->pset_id;
++#if CONFIG_SCHED_EDGE
++	if (bucket < TH_BUCKET_SHARE_DF) {
++		const ml_topology_info_t *info = ml_get_topology_info();
++		for (unsigned int i = 0; i < info->num_clusters; i++) {
++			if (info->clusters[i].cluster_type == CLUSTER_TYPE_P) {
++				preferred = (pset_id_t)info->clusters[i].cluster_id;
++				break;
++			}
++		}
++	}
++#endif
++	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, preferred, relaxed);
+ 	/*
+ 	 * All thread groups should be initialized to be interactive; this allows the newly launched
+ 	 * thread groups to fairly compete with already running thread groups.
+@@ -1474,7 +1487,10 @@
+ static pset_id_t
+ sched_edge_clutch_bucket_group_preferred_pset(sched_clutch_bucket_group_t clutch_bucket_group)
+ {
+-	return os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	pset_id_t preferred = os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	/* CPU6 may still be registering at boot. */
++	return os_atomic_load(&pset_array[preferred], acquire) == PROCESSOR_SET_NULL ?
++	       sched_boot_pset->pset_id : preferred;
+ }
+ 
+ static pset_id_t

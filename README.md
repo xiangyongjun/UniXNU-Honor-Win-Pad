@@ -21,7 +21,7 @@
 
 This is a working fork of [UniXNU](https://github.com/UniXNU/UniXNU) for adapting Honor Win Pad (荣耀 WIN 平板) to UniXNU. Device-specific work lives here; general fixes should go upstream.
 
-> **Work in progress:** the Honor Win Pad port is at an early stage, and this repository does not promise a verified bootable image. See the checklist below and the [porting guide](https://unixnu.com/porting/) for build and boot instructions.
+> **The HES-W00 has reached Finder on hardware.** Display corruption, missing desktop elements, unresponsive touch and a kernel timeout remain open. This repository publishes [the board source, results and offline tests](hes/README.md). Boot images and private inputs are excluded.
 
 > **Migration notice:** Update your device repository for shared SoC support and canonical component names. Follow the [migration guide](https://unixnu.com/porting/migration).
 
@@ -41,29 +41,27 @@ Documentation: [unixnu.com](https://unixnu.com). Start with [Port a device](http
 | --- | --- |
 | Device | Honor Win Pad (荣耀 WIN 平板, Honor Win Tab) |
 | Regulatory model | HES-W00 (Honor support and certification listings) |
-| SoC | Qualcomm SM8850 — Snapdragon 8 Elite Gen 5 (第五代骁龙 8 至尊版); exact SKU still needs to be read from the device |
+| SoC | Qualcomm SM8850P, Snapdragon 8 Elite Gen 5 |
 | GPU | Adreno 840 |
 | Display | 8.4 in OLED, 2304 × 1440, up to 240 Hz, 480 Hz touch sampling |
 | Memory / storage | LPDDR5X Ultra, UFS 4.1; 12/16 GB + 256/512 GB |
 | Software | MagicOS 11 (Android 17), released October 2026 |
-| Board codename | Not published; HES-W00 and the project name "Win" are the only public identifiers |
+| Board identifiers | Fastboot product `canoe`, board configuration `HES_W00_VA` |
 
 Sources: [Honor specifications](https://www.honor.com/cn/tablets/honor-win/spec/), [Honor support](https://www.honor.com/cn/support/products/tablets/honor-win/), [GSMChoice](https://www.gsmchoice.com/en/catalogue/honor/win-pad/). The "Barrett" codename found in leaks refers to the Honor Win 2 phone series, not this tablet.
 
-SM8850 is present in the catalog through community records such as [pudding](https://unixnu.com/devices/pudding), [pandora](https://unixnu.com/devices/pandora) and [myron](https://unixnu.com/devices/myron), but `UniXNU-sm8850-common` is not published yet (as of 2026-11-29); shared SoC support is still drafted locally. See [Select and add SoC support](https://unixnu.com/porting/soc-support) before creating the device repository.
+### Port status
 
-### Checklist
+The [HES board directory](hes/) contains board configuration, device trees, UEFI generation scripts, XNU patches, drivers and tests. See [feeds.toml](hes/feeds.toml) and [unixnu.lock](hes/unixnu.lock) for the SM8850 source and pinned revisions.
 
-Progress is reflected in the commit history and the porting record; update this checklist as work lands.
+- [x] Identify the board, display mode, reserved memory and read-only storage path
+- [x] Boot through UEFI and DarwinBoot to a 4 KiB XNU desktop with temporary Data
+- [x] Observe multi-queue UFS reads, DPU presentation and Finder and Dock processes on hardware
+- [ ] Verify A840 composition on hardware, including menus, desktop icons, Dock and flicker
+- [ ] Confirm real Goodix input and locate the long preemption-disabled section
+- [ ] Validate boot performance, stability, Wi-Fi, audio and power management
 
-- [x] Confirm the public identity: HES-W00, SM8850 Snapdragon 8 Elite Gen 5, Adreno 840, 8.4 in 240 Hz OLED
-- [ ] Collect the remaining board inputs from the device: vendor DTS/firmware, panel and touch controllers, UFS geometry, Wi-Fi, audio and battery
-- [ ] Set up or pin `UniXNU-sm8850-common` (not published yet) and select component versions
-- [ ] Create the device repository from `examples/device`: board configuration, DTS, defconfig and partition geometry
-- [ ] Integrate UEFI firmware and verify the firmware → UEFI → DarwinBoot handoff
-- [ ] Bring up framebuffer display and touch input
-- [ ] Bring up storage/UFS, Wi-Fi, audio, GPU and power management
-- [ ] Run the porting record and package checks, build a boot image and verify it on hardware
+Run `PYTHON=python3.14 bash hes/test-offline.sh` on an Apple Silicon Mac with Xcode for the base suite. See the [board guide](hes/README.md) for the extended suite and private build inputs.
 
 ## Repositories
 
@@ -71,11 +69,13 @@ Progress is reflected in the commit history and the porting record; update this 
 | --- | --- |
 | [UniXNU-Honor-Win-Pad](https://github.com/xiangyongjun/UniXNU-Honor-Win-Pad) | This fork: Honor Win Pad adaptation work |
 | [UniXNU](https://github.com/UniXNU/UniXNU) | Build tools, component catalog, ARM64 support, OS profiles, UEFI package, documentation |
+| [UniXNU-sm8850-common](https://github.com/Sunshineix/UniXNU-sm8850-common) | HES shared SM8850 support |
+| [UniXNU-iceland](https://github.com/zhangxucheng018/UniXNU-iceland) | Adreno 840 reference |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support |
 | [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | Xiaomi Pad 6S Pro |
 | [uefi-sheng](https://github.com/UniXNU/uefi-sheng) | UEFI firmware for the Xiaomi Pad 6S Pro |
 
-Clone with `--recurse-submodules`.
+The repository root retains the upstream framework. See the [HES board guide](hes/README.md) for the separate pinned sources used by HES.
 
 ## Contributing
 

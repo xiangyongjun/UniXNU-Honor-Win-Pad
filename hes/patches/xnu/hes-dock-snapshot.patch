@@ -1,0 +1,43 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -105,6 +105,7 @@
+ unsigned hes_drops;
+ /* Cache set, daemon read, reads, exec records, SIGABRT records, nil assertions. */
+ unsigned hes_persona_snapshot[6];
++unsigned hes_dock_snapshot[7];
+ void hes_record(const char *);
+ unsigned hes_take(char *);
+ void
+@@ -122,7 +123,7 @@
+ 	    !strncmp(s, "BT ", 3) || !strncmp(s, "REASON ", 7) ||
+ 	    ((!strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5)) &&
+ 	    (strnstr(s, " WindowServer", 96) || strnstr(s, " loginwindow", 96) ||
+-	    strnstr(s, " authd", 96) || strnstr(s, " Finder", 96))));
++	    strnstr(s, " authd", 96) || strnstr(s, " Finder", 96) || strnstr(s, " Dock", 96))));
+ 	/* Count before contention or eviction can lose a formatted record. */
+ 	if (urgent && strnstr(s, " usermanagerd", 96)) {
+ 		if (!strncmp(s, "EXEC ", 5) && !strcmp(strnstr(s, " usermanagerd", 96), " usermanagerd")) {
+@@ -404,6 +405,23 @@
+ 		char msg[96];
+ 		snprintf(msg, sizeof(msg), "OD seed %d %s err=%d", pid, syscallnames[syscode], error);
+ 		hes_record(msg);
++	}
++	if (!strcmp(child_name, "Dock")) {
++		/* Cumulative across launches. No user memory, paths or arguments. */
++		unsigned old_pid = __atomic_exchange_n(&hes_dock_snapshot[0], (unsigned)pid, __ATOMIC_RELAXED);
++		if (old_pid != (unsigned)pid) {
++			__atomic_fetch_add(&hes_dock_snapshot[1], 1, __ATOMIC_RELAXED);
++		}
++		__atomic_fetch_add(&hes_dock_snapshot[2], 1, __ATOMIC_RELAXED);
++		__atomic_store_n(&hes_dock_snapshot[3], (unsigned)code, __ATOMIC_RELAXED);
++		if (!error && (code == SYS_open || code == SYS_openat || code == SYS_open_nocancel ||
++		    code == SYS_openat_nocancel)) {
++			__atomic_fetch_add(&hes_dock_snapshot[4], 1, __ATOMIC_RELAXED);
++		}
++		if (error > 0 && error != EAGAIN && error != EINTR && error != ENOENT) {
++			__atomic_fetch_add(&hes_dock_snapshot[5], 1, __ATOMIC_RELAXED);
++			__atomic_store_n(&hes_dock_snapshot[6], ((unsigned)code << 16) | ((unsigned)error & 0xffff), __ATOMIC_RELAXED);
++		}
+ 	}
+ 	if (!strcmp(child_name, "WindowServer")) {
+ 		if (code == SYS_mmap || code == SYS_fcntl || code == SYS_fcntl_nocancel || code == SYS_close || code == SYS_close_nocancel) {

@@ -1,0 +1,49 @@
+--- a/iokit/Kernel/IOInterruptEventSource.cpp
++++ b/iokit/Kernel/IOInterruptEventSource.cpp
+@@ -230,10 +230,31 @@
+ 	return ies;
+ }
+ 
++// HES diagnostic: compare identity only, never dereference the trace target.
++static void *hesEventTarget243;
++static unsigned hesEventBits243;
++extern "C" void hes_event_target243(void *);
++extern "C" unsigned hes_event_bits243(void);
++extern "C" void hes_event_target243(void *target)
++{
++    __atomic_store_n(&hesEventTarget243, target, __ATOMIC_RELEASE);
++}
++extern "C" unsigned hes_event_bits243(void)
++{
++    return __atomic_load_n(&hesEventBits243, __ATOMIC_ACQUIRE);
++}
++static void hesEventMark243(void *source, unsigned bits)
++{
++    if (__atomic_load_n(&hesEventTarget243, __ATOMIC_ACQUIRE) == source)
++        __atomic_fetch_or(&hesEventBits243, bits, __ATOMIC_RELEASE);
++}
++
+ void
+ IOInterruptEventSource::free()
+ {
++	hesEventMark243(this, 1);
+ 	if (provider && intIndex >= 0) {
++		hesEventMark243(this, 2);
+ 		unregisterInterruptHandler(provider, intIndex);
+ 	}
+ 
+@@ -273,11 +294,14 @@
+ {
+ 	if (inWorkLoop) {
+ 		super::setWorkLoop(inWorkLoop);
++		hesEventMark243(this, 4);
+ 	}
+ 
+ 	if (provider) {
+ 		if (!inWorkLoop) {
++			hesEventMark243(this, 8);
+ 			if (intIndex >= 0) {
++				hesEventMark243(this, 16);
+ 				/*
+ 				 * It isn't necessarily safe to wait until free() to unregister the interrupt;
+ 				 * our provider may disappear.

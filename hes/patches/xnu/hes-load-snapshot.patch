@@ -1,0 +1,103 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -96,7 +96,11 @@
+ 	unsigned head, tail;
+ 	char records[256][96];
+ };
+-static struct hes_events hes_normal, hes_important;
++static struct hes_events hes_normal, hes_important, hes_critical;
++/* Independent of EP0 and queue capacity. Only numeric counters and errno. */
++unsigned hes_load_status[8];
++unsigned hes_loader_state;
++char hes_loader_result[96];
+ static unsigned hes_gate;
+ unsigned hes_drops;
+ void hes_record(const char *);
+@@ -108,7 +112,16 @@
+ 	    !strncmp(s, "OD ", 3) || !strncmp(s, "ABORT ", 6) || !strncmp(s, "BT ", 3) ||
+ 	    !strncmp(s, "AKS ", 4) || !strncmp(s, "SHIM ", 5) || !strncmp(s, "EN0 ", 4) ||
+ 	    !strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5) || !strncmp(s, "REASON ", 7);
+-	struct hes_events *q = urgent ? &hes_important : &hes_normal;
++	/* Routine exec and OD lookups can queue for a minute. Preserve the
++	 * first loader and database evidence without waiting behind them. */
++	bool critical = urgent && (!strncmp(s, "MAP ", 4) || !strncmp(s, "MARK ", 5) ||
++	    !strncmp(s, "GPU PROBE ", 10) || !strncmp(s, "GPU LINK ", 9) ||
++	    !strncmp(s, "OD DB ", 6) || !strncmp(s, "ABORT ", 6) ||
++	    !strncmp(s, "BT ", 3) || !strncmp(s, "REASON ", 7) ||
++	    ((!strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5)) &&
++	    (strnstr(s, " WindowServer", 96) || strnstr(s, " loginwindow", 96) ||
++	    strnstr(s, " authd", 96) || strnstr(s, " Finder", 96))));
++	struct hes_events *q = critical ? &hes_critical : urgent ? &hes_important : &hes_normal;
+ 	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) {
+ 		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);
+ 		return;
+@@ -127,10 +140,13 @@
+ {
+ 	unsigned id = 0;
+ 	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) return 0;
+-	struct hes_events *q = hes_important.head != hes_important.tail ? &hes_important : &hes_normal;
++	struct hes_events *q = hes_critical.head != hes_critical.tail ? &hes_critical :
++	    hes_important.head != hes_important.tail ? &hes_important : &hes_normal;
+ 	if (q->head != q->tail) {
+ 		memcpy(dst, q->records[q->tail & 255], 96);
+-		id = (++q->tail & 0x1fffffff) | (q == &hes_important ? 0x20000000 : 0);
++		/* DD uses the low two wire bits for the fragment number. */
++		id = (++q->tail & 0x0fffffff) | (q == &hes_critical ? 0x30000000 :
++		    q == &hes_important ? 0x20000000 : 0);
+ 	}
+ 	__atomic_store_n(&hes_gate, 0, __ATOMIC_RELEASE);
+ 	return id;
+@@ -468,6 +484,25 @@
+ 		    code == SYS_pwrite || code == SYS_pwrite_nocancel || code == SYS_write ||
+ 		    code == SYS_write_nocancel || error == ENOSPC || error == EROFS || error == EIO ||
+ 		    (slot >= 0 && (error == EPERM || error == EACCES)))) label = "other";
++		if (label && !strcmp(child_name, "authd")) {
++			unsigned kind = !strcmp(label, "db") ? 1 : !strcmp(label, "policy") ? 2 :
++			    !strcmp(label, "keychain") ? 3 : 4;
++			unsigned result = (kind << 28) | ((unsigned)code << 16) | (error & 0xffff);
++			if (!error) {
++				__atomic_add_fetch(&hes_load_status[0], 1, __ATOMIC_RELAXED);
++				__atomic_or_fetch(&hes_load_status[1], 1u << (kind - 1), __ATOMIC_RELAXED);
++			} else if (error == ENOENT) {
++				__atomic_add_fetch(&hes_load_status[2], 1, __ATOMIC_RELAXED);
++			} else {
++				unsigned zero = 0;
++				__atomic_compare_exchange_n(&hes_load_status[3], &zero, result, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++				__atomic_store_n(&hes_load_status[4], result, __ATOMIC_RELAXED);
++				if (error == EACCES || error == EPERM || error == EROFS || error == EIO || error == ENOSPC) {
++					zero = 0;
++					__atomic_compare_exchange_n(&hes_load_status[5], &zero, result, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++				}
++			}
++		}
+ 		static unsigned failures, successes;
+ 		if (label && __atomic_fetch_add(error ? &failures : &successes, 1, __ATOMIC_RELAXED) < 48) {
+ 			char line[96];
+@@ -481,6 +516,11 @@
+ 		if (uthread->uu_arg[1] && !copyin((user_addr_t)uthread->uu_arg[0], &fd, sizeof(fd)) &&
+ 		    (unsigned)fd < 1024 && __atomic_load_n(&hes_gpu_fd_pid[fd], __ATOMIC_RELAXED) == (unsigned)pid) {
+ 			char line[96];
++			__atomic_add_fetch(&hes_load_status[6], 1, __ATOMIC_RELAXED);
++			if (error) {
++				unsigned zero = 0;
++				__atomic_compare_exchange_n(&hes_load_status[7], &zero, (unsigned)error, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++			}
+ 			snprintf(line, sizeof(line), "GPU LINK %d regions=%u err=%d", pid, (unsigned)uthread->uu_arg[1], error);
+ 			hes_record(line);
+ 		}
+@@ -489,7 +529,14 @@
+ 	    uthread->uu_arg[0] == 2 && uthread->uu_arg[2] >= 10 && uthread->uu_arg[2] < 96) {
+ 		char line[96] = {0};
+ 		if (!copyin((user_addr_t)uthread->uu_arg[1], line, (size_t)uthread->uu_arg[2]) &&
+-		    !strncmp(line, "GPU PROBE ", 10)) hes_record(line);
++		    !strncmp(line, "GPU PROBE ", 10)) {
++			if (!strncmp(line, "GPU PROBE LOAD ", 15) && strcmp(line, "GPU PROBE LOAD START") &&
++			    __sync_bool_compare_and_swap(&hes_loader_state, 0, 1)) {
++				strlcpy(hes_loader_result, line, sizeof(hes_loader_result));
++				__atomic_store_n(&hes_loader_state, 2, __ATOMIC_RELEASE);
++			}
++			hes_record(line);
++		}
+ 	}
+ 	if (!strcmp(child_name, "opendirectoryd")) {
+ 		int arg = -1;

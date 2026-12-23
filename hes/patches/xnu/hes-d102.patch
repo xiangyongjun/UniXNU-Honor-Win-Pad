@@ -1,0 +1,21 @@
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -1413,12 +1413,12 @@
+ sysctl_hes_display SYSCTL_HANDLER_ARGS
+ {
+ 	char snapshot[64];
+-	snprintf(snapshot, sizeof(snapshot), "R%d P%d FB%d DISP%d ACC%d",
+-	    hes_service_present("IOResources"),
+-	    hes_service_present("IOPlatformExpertDevice"),
+-	    hes_service_present("IOFramebuffer"),
+-	    hes_service_present("IODisplay"),
+-	    hes_service_present("IOAccelerator"));
++	extern volatile uint32_t native_legacy_stage, native_legacy_surface_found;
++	snprintf(snapshot, sizeof(snapshot), "ST%u SF%u MOB%d LEG%d ND%d",
++	    native_legacy_stage, native_legacy_surface_found,
++	    hes_service_present("IOMobileFramebuffer"),
++	    hes_service_present("IOMobileFramebufferLegacy"),
++	    hes_service_present("NativeLegacyDisplay"));
+ 	return sysctl_io_string(req, snapshot, 0, 0, NULL);
+ }
+ 

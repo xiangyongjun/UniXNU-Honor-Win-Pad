@@ -1,0 +1,59 @@
+schema_version = 2
+[board]
+name = "hes"
+soc = "SM8850P"
+soc_source = "sm8850"
+os_profile = "macos-27.3-26C5035r"
+description = "HONOR WIN Pad HES-W00, HES_W00_VA, 1440x2304, offline device tree only"
+kit = "hes"
+
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+
+[kernel]
+archives = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "../../../../../../../hes/scripts/hes-aes-d44.py", "../../../../../../../hes/display/archive.py", "build-libpthread-kernel.py"]
+defconfig = "hes_macos_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8850.config", "os:configs/macos.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[device_tree]
+source = "device:dts/hes-single.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+config = "hes"
+dsc = "Platforms/Honor/hesPkg/hes.dsc"
+fd = "Build/hesPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+packages = ["{uefi}", "{uefi}/Platforms/Honor", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}", "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium", "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
+[firmware.defines]
+DEVICE_MODEL = "0"
+BUILDID_STRING = "hes-native"
+SHIP_MODE = "FALSE"
+MEMORY_PROTECTION = "TRUE"
+ENABLE_SECUREBOOT = "0"
+
+[adt.chosen.u32]
+# Keep DTrace text patching restricted on the diagnostic board.
+kernel-ctrr-to-be-enabled = 1
+
+[adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+
+[payload]
+trust_cache_sha256 = ["af64c7edf08583b68dd562f5cd64a1139d1b116ce2c6258a6d7f07da43968b6a"]
+volume = "HESESP"
+size_mib = 192
+timeout = 1
+loader = "firmware"
+title = "HONOR HES-W00 D45 XNU fileset diagnostic"
+kernel_args = ["-v","debug=0x100","keepsyms=1","window-auto=0","use_contiguous_hint=0","rd=md0"]
+
+[payload.adt]
+chip_id = "6050"
+unique_chip_id = "required"
+owned_memory_size = "0x100000000"
+
+# The source corecrypto build seals this exact standalone executable.
+[kernel.prelink]
+kernel = "build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped"

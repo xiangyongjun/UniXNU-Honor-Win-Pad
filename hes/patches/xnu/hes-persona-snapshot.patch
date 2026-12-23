@@ -1,0 +1,50 @@
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -2269,6 +2269,19 @@
+ 
+ 	int err = sysctl_handle_quad(oidp, arg1, arg2, req);
+ 
++	/* 26C5035r libsystem_darwin, bits 14..15. Bit 8 marks an observation.
++	 * Never change the cache, copyout, or access checks. */
++	extern unsigned hes_persona_snapshot[6];
++	if (!err && req->p) {
++		unsigned value = 0x100u | (unsigned)((osvariant_status >> 14) & 3u);
++		if (req->newptr) {
++			__atomic_store_n(&hes_persona_snapshot[0], value, __ATOMIC_RELAXED);
++		} else if (req->oldptr && req->oldidx >= sizeof(uint64_t) &&
++		    !strcmp(req->p->p_comm, "usermanagerd")) {
++			__atomic_store_n(&hes_persona_snapshot[1], value, __ATOMIC_RELAXED);
++			__atomic_fetch_add(&hes_persona_snapshot[2], 1, __ATOMIC_RELAXED);
++		}
++	}
+ 	reset_debug_syscall_rejection_mode();
+ 
+ 	return err;
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -103,6 +103,8 @@
+ char hes_loader_result[96];
+ static unsigned hes_gate;
+ unsigned hes_drops;
++/* Cache set, daemon read, reads, exec records, SIGABRT records, nil assertions. */
++unsigned hes_persona_snapshot[6];
+ void hes_record(const char *);
+ unsigned hes_take(char *);
+ void
+@@ -121,6 +123,16 @@
+ 	    ((!strncmp(s, "EXIT ", 5) || !strncmp(s, "EXEC ", 5)) &&
+ 	    (strnstr(s, " WindowServer", 96) || strnstr(s, " loginwindow", 96) ||
+ 	    strnstr(s, " authd", 96) || strnstr(s, " Finder", 96))));
++	/* Count before contention or eviction can lose a formatted record. */
++	if (urgent && strnstr(s, " usermanagerd", 96)) {
++		if (!strncmp(s, "EXEC ", 5) && !strcmp(strnstr(s, " usermanagerd", 96), " usermanagerd")) {
++			__atomic_fetch_add(&hes_persona_snapshot[3], 1, __ATOMIC_RELAXED);
++		} else if (!strncmp(s, "EXIT ", 5) && strnstr(s, " usermanagerd status=", 96) && strnstr(s, " sig=6 ", 96)) {
++			__atomic_fetch_add(&hes_persona_snapshot[4], 1, __ATOMIC_RELAXED);
++		} else if (!strncmp(s, "REASON ", 7) && strnstr(s, " usermanagerd failed assertion: _gPersonaManager != nil", 96)) {
++			__atomic_fetch_add(&hes_persona_snapshot[5], 1, __ATOMIC_RELAXED);
++		}
++	}
+ 	struct hes_events *q = critical ? &hes_critical : urgent ? &hes_important : &hes_normal;
+ 	if (!__sync_bool_compare_and_swap(&hes_gate, 0, 1)) {
+ 		__atomic_fetch_add(&hes_drops, 1, __ATOMIC_RELAXED);

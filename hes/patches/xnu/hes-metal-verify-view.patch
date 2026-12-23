@@ -1,0 +1,44 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9986,6 +9986,17 @@
+ 		return;
+ 	}
+ 	native_gpu_addon_install(p, scratch);
++	/* Verify before changing paths. SHIM retains the first pass results. */
++	if (native_gpu_addon_files > 0 && (native_gpu_addon_failed || native_gpu_addon_written)) {
++		native_gpu_addon_written = 0;
++		native_gpu_addon_same = 0;
++		native_gpu_addon_failed = 0;
++		native_gpu_addon_error = 0;
++		native_gpu_addon_install(p, scratch);
++	}
++	bool verified = native_gpu_addon_files > 0 && native_gpu_addon_same == native_gpu_addon_files &&
++	    !native_gpu_addon_failed && !native_gpu_addon_error && native_gpu_bundle_protected > 0 &&
++	    !native_gpu_bundle_protect_error;
+ 	/* The plugin is a file of the Data volume's /Library/GPUBundles (GPUBundles/ files of the addon), not a union view. */
+ 	vnode_t probe = NULLVP;
+ 	native_gpu_addon_stage = 1;
+@@ -10002,7 +10013,7 @@
+ 	 * in the first is refused there and the process gets no Metal device. The files and their protection are the same ones.
+ 	 */
+ 	uint32_t system_view = 0;
+-	if (native_gpu_addon_stage == 5 && PE_parse_boot_argn("gpu-bundle-system", &system_view, sizeof(system_view)) && system_view == 1) {
++	if (verified && native_gpu_addon_stage == 5 && PE_parse_boot_argn("gpu-bundle-system", &system_view, sizeof(system_view)) && system_view == 1) {
+ 		static const char empty[] = "/private/var/ngpu/no-bundles";
+ 		struct mkdir_args request = {.path = scratch + 0xc00, .mode = 0755};
+ 		int32_t result = 0;
+@@ -10016,6 +10027,14 @@
+ 		}
+ 		native_gpu_bundle_system_view = error ? error : (cover ? 0x1000 + cover : 1);
+ 		printf("owner Data: GPU bundles over /System/Library/Extensions: %d, /Library/GPUBundles covered: %d\n", error, cover);
++	}
++	{
++		extern void hes_record(const char *);
++		char event[96];
++		snprintf(event, sizeof(event), "GPU VIEW verified=%d stage=%d view=%d protect=%d same=%d fail=%d",
++		    (int)verified, native_gpu_addon_stage, native_gpu_bundle_system_view, native_gpu_bundle_protect_error,
++		    native_gpu_addon_same, native_gpu_addon_failed);
++		hes_record(event);
+ 	}
+ 	if (native_gpu_addon_stage == 5) {
+ 		native_owner_macos_gpu_shader_cache(p, scratch, native_gpu_bundle_system_view == 1);

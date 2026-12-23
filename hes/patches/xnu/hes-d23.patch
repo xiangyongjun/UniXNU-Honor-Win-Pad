@@ -1,0 +1,35 @@
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -2085,6 +2085,17 @@
+ 			    ((proc_getcsflags(p) & CS_KILLED) ? "(CS_KILLED)" : ""));
+ 		} else {
+ 			launchd_exit_reason_desc = exit_reason_get_string_desc(signal_reason);
++			extern void hes_early_line(unsigned, const char *);
++			char msg[72];
++			snprintf(msg, sizeof(msg), "PID1 KILL NS %u CODE %llX CS %X",
++			    (unsigned)signal_reason->osr_namespace,
++			    (unsigned long long)signal_reason->osr_code,
++			    (unsigned)proc_getcsflags(p));
++			hes_early_line(0, msg);
++			if (launchd_exit_reason_desc != NULL) {
++				snprintf(msg, sizeof(msg), "DETAIL %.60s", launchd_exit_reason_desc);
++				hes_early_line(0, msg);
++			}
+ 			panic_plain("unexpected SIGKILL of %s %s with reason -- namespace %d code 0x%llx description %." LAUNCHD_PANIC_REASON_STRING_MAXLEN "s",
+ 			    (p->p_name[0] != '\0' ? p->p_name : "initproc"),
+ 			    ((proc_getcsflags(p) & CS_KILLED) ? "(CS_KILLED)" : ""),
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2078,6 +2078,12 @@
+ 	 */
+ 	boot_progress_process_stage(proc_getpid(p),p->p_name,"exec load_machfile enter");
+ 	lret = load_machfile(imgp, mach_header, thread, &map, &load_result);
++	if (proc_getpid(p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[64];
++		snprintf(msg, sizeof(msg), "PID1 MACH LOAD RESULT %d", (int)lret);
++		hes_early_line(0, msg);
++	}
+ 	boot_progress_process_stage(proc_getpid(p),p->p_name,"exec load_machfile returned");
+ 	if (lret != LOAD_SUCCESS) {
+ 		error = load_return_to_errno(lret);

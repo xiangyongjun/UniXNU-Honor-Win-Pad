@@ -1,0 +1,107 @@
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4446,6 +4446,24 @@
+ #endif /* XNU_TARGET_OS_OSX */
+ }
+ 
++/* D57: cumulative status for the diagnostic RAM disk xpcproxy. */
++static unsigned hes_xpc_events;
++unsigned hes_xpc_status(void);
++unsigned
++hes_xpc_status(void)
++{
++	return __atomic_load_n(&hes_xpc_events, __ATOMIC_ACQUIRE);
++}
++
++static void
++hes_xpc_note(const struct cs_blob *blob, unsigned event)
++{
++	static const unsigned char prefix[] = { 0xb9, 0xdc, 0x6a, 0x1c, 0x8a, 0x21 };
++	if (!memcmp(blob->csb_cdhash, prefix, sizeof(prefix))) {
++		__atomic_fetch_or(&hes_xpc_events, event, __ATOMIC_RELEASE);
++	}
++}
++
+ /**
+  * Accelerate entitlements for a code signature object. When we have a code
+  * signing monitor, this acceleration is done within the monitor which then
+@@ -4473,6 +4491,7 @@
+ 		return EPERM;
+ 	}
+ 
++	hes_xpc_note(cs_blob, ret == KERN_SUCCESS ? 2U : 4U);
+ 	/* Adjust the OSEntitlements context with AMFI */
+ 	if (ret == KERN_SUCCESS) {
+ 		if (amfi->OSEntitlements.adjustContext != NULL) {
+@@ -4512,6 +4531,7 @@
+ 	 * context on its own.
+ 	 */
+ 	assert(ret == KERN_NOT_SUPPORTED);
++	hes_xpc_note(cs_blob, 8U);
+ 
+ 	if (amfi->OSEntitlements.adjustContext != NULL) {
+ 		ret = amfi->OSEntitlements.adjustContext(cs_blob->csb_entitlements, cs_blob, NULL);
+@@ -4966,7 +4986,9 @@
+ 	 * that is the last part of signature validation which can shift the code
+ 	 * signature around.
+ 	 */
++	hes_xpc_note(&tmp_blob, 1U);
+ 	error = accelerate_entitlement_queries(&tmp_blob);
++	hes_xpc_note(&tmp_blob, error == 0 ? 16U : 32U);
+ 	if (error != 0) {
+ 		goto out;
+ 	}
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -797,26 +797,6 @@
+ }
+ 
+ /* D55: keep the active dictionary conversion tied to its calling thread. */
+-/* D56: bounded diagnostic checksum, never used for signature decisions. */
+-static unsigned
+-hes_blob_fingerprint(const CS_GenericBlob *blob)
+-{
+-	if (!blob) {
+-		return 0;
+-	}
+-	unsigned size = ntohl(blob->length);
+-	if (size < sizeof(*blob) || size > 4096) {
+-		return 0;
+-	}
+-	const unsigned char *bytes = (const unsigned char *)blob;
+-	unsigned sum = 1, acc = 0;
+-	for (unsigned i = 0; i < size; i++) {
+-		sum = (sum + bytes[i]) % 65521U;
+-		acc = (acc + sum) % 65521U;
+-	}
+-	return (acc << 16) | sum;
+-}
+-
+ struct hes_copy_slot {
+ 	uintptr_t owner;
+ 	char label[64];
+@@ -833,7 +813,7 @@
+ 			return hes_copies[i - 1].label;
+ 		}
+ 	}
+-	return "D56 NO ACTIVE COPY";
++	return "D57 NO ACTIVE COPY";
+ }
+ 
+ void *
+@@ -853,10 +833,12 @@
+ 		    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+ 			slot = &hes_copies[i];
+ 			const unsigned char *h = csblob->csb_cdhash;
+-			snprintf(slot->label, sizeof(slot->label), "D56 CD %02X%02X%02X%02X%02X%02X XML %08X DER %08X",
++			extern unsigned hes_xpc_status(void);
++			snprintf(slot->label, sizeof(slot->label), "D57 CD %02X%02X%02X%02X%02X%02X TC %u OE %u ADJ %u EVT %02X RC %u",
+ 			    h[0], h[1], h[2], h[3], h[4], h[5],
+-			    hes_blob_fingerprint(csblob->csb_entitlements_blob),
+-			    hes_blob_fingerprint(csblob->csb_der_entitlements_blob));
++			    (unsigned)amfi->TrustCache.version, (unsigned)amfi->OSEntitlements.version,
++			    amfi->OSEntitlements.adjustContext ? 1U : 0U, hes_xpc_status(),
++			    (unsigned)csblob->csb_reconstituted);
+ 			break;
+ 		}
+ 	}

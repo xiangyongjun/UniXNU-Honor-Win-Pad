@@ -1,0 +1,57 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -398,8 +398,17 @@
+ void
+ hes_spawn_row(unsigned slot, const char *text)
+ {
+-	if (slot >= 8 || hes_trace_active != 2 || hes_frozen ||
++	/* D60: reserve rows for completed probe events across later spawns. */
++	static unsigned pinned;
++	if (slot >= 11 || hes_trace_active != 2 || hes_frozen ||
+ 	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	if (slot >= 8) {
++		slot -= 4;
++		pinned |= 1U << slot;
++	} else if (pinned & (1U << slot)) {
++		__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
+ 		return;
+ 	}
+ 	if (slot == 0) {
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1764,6 +1764,14 @@
+ 		    (rv >> 8) & 255, rv & 127, (unsigned)rv);
+ 		hes_spawn_row(5, line);
+ 	}
++	/* D60: use the final image name, not an assumed PID. */
++	if (proc_getpid(p) > 1 && (!strcmp(p->p_comm, "echo") || !strcmp(p->p_comm, "xpcproxy"))) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char line[79];
++		snprintf(line, sizeof(line), "D60 %s PID %d EXIT %d SIG %d RAW %X",
++		    p->p_comm, proc_getpid(p), (rv >> 8) & 255, rv & 127, (unsigned)rv);
++		hes_spawn_row(!strcmp(p->p_comm, "echo") ? 9 : 10, line);
++	}
+ 	proc_prepareexit(p, rv, perf_notify);
+ 
+ 	/* Last thread to terminate will call proc_exit() */
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -300,6 +300,16 @@
+ 			}
+ 			hes_user_row(3, msg);
+ 		}
++	}
++	/* D60: report stdout completion without copying user buffers. */
++	if (pid > 1 && !strcmp(child_name, "echo") && uthread->uu_arg[0] == 1 &&
++	    (code == SYS_write || code == SYS_write_nocancel ||
++	    code == SYS_writev || code == SYS_writev_nocancel)) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char line[79];
++		snprintf(line, sizeof(line), "D60 ECHO PID %d STDOUT BYTES %d ERR %d",
++		    pid, error ? 0 : (int)uthread->uu_rval[0], error);
++		hes_spawn_row(8, line);
+ 	}
+ 	if (pid == 1 && (code == SYS_guarded_open_np || code == SYS_open ||
+ 	    code == SYS_openat || code == SYS_open_nocancel || code == SYS_openat_nocancel)) {

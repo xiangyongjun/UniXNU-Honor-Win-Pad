@@ -1,0 +1,45 @@
+# HES-W00 development inputs. Keep all files outside version control.
+# Record paths relative to the workspace unless an environment variable is used.
+# The public host tests require none of these files.
+
+# HES-W00 boot and display reference data
+private/boot-input/boot_a.img
+private/live.dtb
+private/running.dtb
+private/running.dts
+private/iomem.txt
+private/display-storage.txt
+private/hes-android/msm_drm.ko
+
+# Qualcomm firmware. Digests are in hes/gpu-firmware.sha256.
+private/gpu/fw/gen80200_aqe.fw
+private/gpu/fw/gen80200_gmu.bin
+private/gpu/fw/gen80200_sqe.fw
+private/gpu/fw/gen80200_zap.mbn
+
+# Optional reference material for tests/goodix_stock.py and stock UFS comparisons
+private/hes-android/stock-117/tree/
+# Includes thp.ko, spi-msm-geni.ko, msm_gpi.ko, libafehalTHESCI1500.so
+# and THESCI1500_caplimit_default.csv from the matching stock build.
+
+# OS input and private staging data for the experimental desktop build
+$HES_IPSW  # UniversalMac_27.3_26C5035r_Restore.ipsw
+private/hes-data/location  # directory containing OS.dmg
+private/hes-data/uuid
+private/hes-data/data.dbr
+private/hes-d15/platform-seed
+private/hes-d11/hes-w00-d11-debug-v4.img
+private/d12-work/mac17j
+private/d45-work/trust.bin
+private/d104-work/root.dmg
+private/d104-work/trust.bin
+private/d104-work/stage
+private/d104-work/job.plist
+private/d105-work/system-trust.bin
+private/d105-work/hes-system.shngroot
+private/hes-d120/
+private/hes-d121/
+private/d121-work/
+
+# Keep all generated Data images, account material, logs, extracted libraries,
+# trust caches, kernel collections, firmware and boot images in private/.

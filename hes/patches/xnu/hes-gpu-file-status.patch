@@ -1,0 +1,70 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -82,6 +82,8 @@
+ 
+ #include <kdp/kdp_dyld.h>
+ unsigned hes_ws_trace_state;
++unsigned hes_gpu_files[14];
++static unsigned hes_gpu_fd_pid[1024];
+ char hes_ws_trace[3][96];
+ extern const char *syscallnames[];
+ unsigned hes_ws_state, hes_ws_count, hes_ws_abort_state;
+@@ -377,6 +379,34 @@
+ 	}
+ 	if (!strcmp(child_name, "WindowServer")) {
++		if (code == SYS_mmap || code == SYS_fcntl || code == SYS_fcntl_nocancel || code == SYS_close || code == SYS_close_nocancel) {
++			unsigned fd = (unsigned)uthread->uu_arg[code == SYS_mmap ? 4 : 0];
++			unsigned key = (unsigned)pid;
++			if (key && fd < 1024 && key == __atomic_load_n(&hes_gpu_fd_pid[fd], __ATOMIC_RELAXED)) {
++				if (code == SYS_fcntl || code == SYS_fcntl_nocancel) {
++					unsigned cmd = (unsigned)uthread->uu_arg[1];
++					unsigned value = (cmd << 16) | (error & 0xffff);
++					// Observe only. Commands from bsd/sys/fcntl.h, no user pointer dereference.
++					unsigned slot = cmd == 98 ? 9 : (cmd == 61 || cmd == 97 || cmd == 103) ? 8 : 10;
++					__atomic_store_n(&hes_gpu_files[slot], value, __ATOMIC_RELAXED);
++					if (error) {
++						unsigned zero = 0;
++						__atomic_compare_exchange_n(&hes_gpu_files[11], &zero, value, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++					}
++				} else if (code == SYS_mmap) {
++					__atomic_store_n(&hes_gpu_files[12], (unsigned)uthread->uu_arg[1], __ATOMIC_RELAXED);
++					unsigned slot = (uthread->uu_arg[2] & 4) ? 6 : 5;
++					if (!error) {
++						__atomic_fetch_add(&hes_gpu_files[slot], 1, __ATOMIC_RELAXED);
++					} else {
++						unsigned zero = 0;
++						__atomic_compare_exchange_n(&hes_gpu_files[7], &zero, (slot << 16) | (error & 0xffff), 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++					}
++				} else if (!error) {
++					__atomic_compare_exchange_n(&hes_gpu_fd_pid[fd], &key, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++				}
++			}
++		}
+ 		int arg = -1;
+ 		switch (code) {
+ 		case SYS_openat: case SYS_openat_nocancel: case SYS_openat_dprotected_np:
+ 		case SYS_getattrlistat: case SYS_readlinkat: case SYS_fstatat64: arg = 1; break;
+@@ -391,6 +421,23 @@
+ 			const char *item = strnstr(gpu_path, "NativeAdrenoMetal", sizeof(gpu_path));
+ 			if (!item) item = strnstr(gpu_path, "GPUBundles", sizeof(gpu_path));
+ 			if (item) {
++				unsigned kind = strnstr(item, ".publish", sizeof(gpu_path)) ? 0 :
++				    strnstr(item, "/Contents/MacOS/", sizeof(gpu_path)) ? 1 :
++				    strnstr(item, "Info.plist", sizeof(gpu_path)) ? 2 : 3;
++				unsigned value = ((unsigned)code << 16) | ((unsigned)error & 0xffffu);
++				__atomic_store_n(&hes_gpu_files[kind], value, __ATOMIC_RELAXED);
++				if (kind == 1 && !error && (code == SYS_open || code == SYS_open_nocancel ||
++				    code == SYS_open_dprotected_np || code == SYS_openat || code == SYS_openat_nocancel ||
++				    code == SYS_openat_dprotected_np)) {
++					unsigned fd = (unsigned)uthread->uu_rval[0];
++					if (fd < 1024) __atomic_store_n(&hes_gpu_fd_pid[fd], (unsigned)pid, __ATOMIC_RELAXED);
++					else __atomic_fetch_add(&hes_gpu_files[13], 1, __ATOMIC_RELAXED);
++				}
++				if (error) {
++					unsigned zero = 0;
++					__atomic_compare_exchange_n(&hes_gpu_files[4], &zero, (kind << 28) | value,
++					    0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
++				}
+ 				snprintf(msg, sizeof(msg), "GPU FILE %d %s err=%d %.52s", pid, syscallnames[syscode], error, item);
+ 				hes_record(msg);
+ 			}

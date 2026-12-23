@@ -1,0 +1,7 @@
+/* Android snapshot only. Reconcile with UEFI memory map before use. */
+/ {
+    memory@8c0000000 {
+        device_type = "memory";
+        reg = <0x8 0xc0000000 0x3 0x25800000>;
+    };
+};

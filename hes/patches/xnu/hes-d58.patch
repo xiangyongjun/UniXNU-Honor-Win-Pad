@@ -1,0 +1,119 @@
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4446,6 +4446,55 @@
+ #endif /* XNU_TARGET_OS_OSX */
+ }
+ 
++/* D58: correlate the published object without printing or dereferencing its address. */
++struct hes_lifecycle {
++	uintptr_t object;
++	unsigned state;
++	unsigned copies;
++};
++static struct hes_lifecycle hes_objects[16];
++
++static struct hes_lifecycle *
++hes_find_object(const struct cs_blob *blob, int create)
++{
++	static const unsigned char cd[] = { 0xb9, 0xdc, 0x6a, 0x1c, 0x8a, 0x21 };
++	if (memcmp(blob->csb_cdhash, cd, sizeof(cd))) {
++		return NULL;
++	}
++	uintptr_t key = (uintptr_t)blob->csb_entitlements;
++	if (!key) {
++		return NULL;
++	}
++	for (unsigned i = 0; i < 16; i++) {
++		uintptr_t old = __atomic_load_n(&hes_objects[i].object, __ATOMIC_ACQUIRE);
++		if (!old && create && __atomic_compare_exchange_n(&hes_objects[i].object,
++		    &old, key, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++			return &hes_objects[i];
++		}
++		if (old == key) {
++			return &hes_objects[i];
++		}
++	}
++	return NULL;
++}
++
++unsigned hes_object_event(const struct cs_blob *, unsigned, unsigned *);
++unsigned
++hes_object_event(const struct cs_blob *blob, unsigned event, unsigned *copies)
++{
++	struct hes_lifecycle *entry = hes_find_object(blob, event == 1 || event == 8);
++	if (copies) {
++		*copies = entry ? __atomic_load_n(&entry->copies, __ATOMIC_ACQUIRE) : 0;
++	}
++	if (!entry) {
++		return 0;
++	}
++	if (event == 16) {
++		__atomic_fetch_add(&entry->copies, 1U, __ATOMIC_RELAXED);
++	}
++	return __atomic_fetch_or(&entry->state, event, __ATOMIC_ACQ_REL);
++}
++
+ /* D57: cumulative status for the diagnostic RAM disk xpcproxy. */
+ static unsigned hes_xpc_events;
+ unsigned hes_xpc_status(void);
+@@ -4987,8 +5036,10 @@
+ 	 * signature around.
+ 	 */
+ 	hes_xpc_note(&tmp_blob, 1U);
++	hes_object_event(&tmp_blob, 1, NULL);
+ 	error = accelerate_entitlement_queries(&tmp_blob);
+ 	hes_xpc_note(&tmp_blob, error == 0 ? 16U : 32U);
++	hes_object_event(&tmp_blob, error == 0 ? 2 : 4, NULL);
+ 	if (error != 0) {
+ 		goto out;
+ 	}
+@@ -5186,6 +5237,7 @@
+ 	 * page while adding in a new blob for this vnode.
+ 	 */
+ 	uip->cs_blobs = blob_ro;
++	hes_object_event(blob_ro, 8, NULL);
+ 
+ 	/* Make sure to reload pointer from uip to double check */
+ 	if (uip->cs_blobs->csb_next) {
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -797,6 +797,7 @@
+ }
+ 
+ /* D55: keep the active dictionary conversion tied to its calling thread. */
++extern unsigned hes_object_event(const struct cs_blob *, unsigned, unsigned *);
+ struct hes_copy_slot {
+ 	uintptr_t owner;
+ 	char label[64];
+@@ -813,7 +814,7 @@
+ 			return hes_copies[i - 1].label;
+ 		}
+ 	}
+-	return "D57 NO ACTIVE COPY";
++	return "D58 NO ACTIVE COPY";
+ }
+ 
+ void *
+@@ -834,15 +835,17 @@
+ 			slot = &hes_copies[i];
+ 			const unsigned char *h = csblob->csb_cdhash;
+ 			extern unsigned hes_xpc_status(void);
+-			snprintf(slot->label, sizeof(slot->label), "D57 CD %02X%02X%02X%02X%02X%02X TC %u OE %u ADJ %u EVT %02X RC %u",
+-			    h[0], h[1], h[2], h[3], h[4], h[5],
+-			    (unsigned)amfi->TrustCache.version, (unsigned)amfi->OSEntitlements.version,
+-			    amfi->OSEntitlements.adjustContext ? 1U : 0U, hes_xpc_status(),
+-			    (unsigned)csblob->csb_reconstituted);
++			unsigned copies = 0;
++			unsigned state = hes_object_event(csblob, 0, &copies);
++			snprintf(slot->label, sizeof(slot->label), "D58 CD %02X%02X%02X%02X%02X%02X EVT %02X OBJ %02X OK %u",
++			    h[0], h[1], h[2], h[3], h[4], h[5], hes_xpc_status(), state, copies);
+ 			break;
+ 		}
+ 	}
+ 	void *result = amfi->OSEntitlements_asdict(csblob->csb_entitlements);
++	if (result) {
++		hes_object_event(csblob, 16, NULL);
++	}
+ 	if (slot) {
+ 		__atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
+ 	}

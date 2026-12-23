@@ -1,0 +1,106 @@
+--- a/iokit/Kernel/IOBufferMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOBufferMemoryDescriptor.cpp
+@@ -879,6 +879,8 @@
+ 	return true;
+ }
+ 
++extern "C" void hes_reg_mark243(void *, unsigned, unsigned);
++
+ /*
+  * getBytesNoCopy:
+  *
+@@ -887,6 +889,7 @@
+ void *
+ IOBufferMemoryDescriptor::getBytesNoCopy()
+ {
++	hes_reg_mark243(__builtin_return_address(0), 0x710, 1);
+ 	if (__improbable(_internalFlags & kInternalFlagAsIfUnmapped)) {
+ 		return NULL;
+ 	}
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -1276,13 +1276,18 @@
+ 	return transfer(kIODMACommandTransferOpWriteBytes, offset, const_cast<void *>(bytes), length);
+ }
+ 
++extern "C" void hes_reg_mark243(void *, unsigned, unsigned);
++
+ IOReturn
+ IODMACommand::genIOVMSegments(UInt64 *offsetP,
+     void   *segmentsP,
+     UInt32 *numSegmentsP)
+ {
+-	return genIOVMSegments(kWalkClient, clientOutputSegment, (void *) fOutSeg,
++	hes_reg_mark243(__builtin_return_address(0), 0x778, 2);
++	IOReturn result = genIOVMSegments(kWalkClient, clientOutputSegment, (void *) fOutSeg,
+ 	           offsetP, segmentsP, numSegmentsP);
++	hes_reg_mark243(__builtin_return_address(0), 0x778, result ? 8u | (((unsigned)result & 0xffffu) << 8) : 4u);
++	return result;
+ }
+ 
+ IOReturn
+@@ -1753,3 +1758,23 @@
+     if ((prev >> 28) < 6)
+         __atomic_store_n(&hesDMAState243, next, __ATOMIC_RELEASE);
+ }
++
++// Offsets relative to the observed removeEventSource call in D243 XDCI.
++static unsigned hesRegBits243;
++extern "C" unsigned hes_regs243(void);
++extern "C" unsigned hes_regs243(void)
++{
++    return 0xd0000000u | ((hes_dma243() >> 28) << 24) |
++        __atomic_load_n(&hesRegBits243, __ATOMIC_ACQUIRE);
++}
++extern "C" void hes_reg_mark243(void *ret, unsigned offset, unsigned bits)
++{
++    unsigned base = hes_caller243();
++    if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base + offset)
++        return;
++    unsigned prev = __atomic_load_n(&hesRegBits243, __ATOMIC_RELAXED);
++    do {
++        if (prev & 8u) bits &= 0xffu;
++    } while (!__atomic_compare_exchange_n(&hesRegBits243, &prev, prev | bits,
++        false, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
++}
+--- a/iokit/Kernel/IOWorkLoop.cpp
++++ b/iokit/Kernel/IOWorkLoop.cpp
+@@ -299,9 +299,12 @@
+ 	}
+ }
+ 
++extern "C" void hes_reg_mark243(void *, unsigned, unsigned);
++
+ IOReturn
+ IOWorkLoop::addEventSource(IOEventSource *newEvent)
+ {
++	hes_reg_mark243(__builtin_return_address(0), 0x1160, 16);
+ 	if ((workThread)
+ 	    && !thread_has_thread_name(workThread)
+ 	    && (newEvent->owner)
+@@ -309,7 +312,9 @@
+ 		thread_set_thread_name(workThread, newEvent->owner->getMetaClass()->getClassName());
+ 	}
+ 
+-	return controlG->runCommand((void *) mAddEvent, (void *) newEvent);
++	IOReturn result = controlG->runCommand((void *) mAddEvent, (void *) newEvent);
++	hes_reg_mark243(__builtin_return_address(0), 0x1160, result ? 64u : 32u);
++	return result;
+ }
+ 
+ extern "C" void hes_record_caller243(void *, void *);
+--- a/iokit/Kernel/IOInterruptEventSource.cpp
++++ b/iokit/Kernel/IOInterruptEventSource.cpp
+@@ -278,9 +278,12 @@
+ 	hesEventMark243(source, bits);
+ }
+ 
++extern "C" void hes_reg_mark243(void *, unsigned, unsigned);
++
+ void
+ IOInterruptEventSource::enable()
+ {
++	hes_reg_mark243(__builtin_return_address(0), 0x119c, 128);
+ 	if (provider && intIndex >= 0) {
+ 		provider->enableInterrupt(intIndex);
+ 		explicitDisable = false;

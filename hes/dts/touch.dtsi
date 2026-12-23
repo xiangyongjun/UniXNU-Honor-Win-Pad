@@ -1,0 +1,30 @@
+/* Include only with a base exporting the Android qupv3_se2_spi label. */
+&qupv3_se2_spi {
+    honor_thp@0 {
+        compatible = "honor,thp";
+        reg = <0>;
+        spi-max-frequency = <10000000>;
+        status = "disabled";
+        spi-mode = <0>;
+        res_scale = <16>;
+        res_scale_pen = <10>;
+        support_b_protocol = <0>;
+        support_vendor_ic_type = <6>;
+        goodix_thp {
+            project_id_dummy = "THESCI1500";
+            support_dual_chip_arch = <1>;
+            support_pad_frame_len_max_size = <8192>;
+        };
+        thp_input_dev {
+            compatible = "honor,thp_input";
+            abs_max_x = <1440>;
+            abs_max_y = <2304>;
+        };
+        thp_pen_input_dev {
+            compatible = "honor,thp_pen_input";
+            max_x = <1440>;
+            max_y = <2304>;
+            max_pressure = <4096>;
+        };
+    };
+};

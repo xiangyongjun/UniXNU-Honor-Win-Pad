@@ -1,0 +1,14 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -907,6 +907,11 @@
+ 						panic("HES md0 missing IOMedia");
+ 					}
+ 					hes_early_line(0, "IOMEDIA READY - START HFS");
++					OSReturn tmpfs = OSKext::loadKextWithIdentifier(
++					    "com.apple.filesystems.tmpfs", false, true);
++					if (tmpfs != kOSReturnSuccess) {
++						hes_registers("TMPFS STATUS", (uint32_t)tmpfs, 0, 0);
++					}
+ 					OSReturn hfs = OSKext::loadKextWithIdentifier(
+ 					    "com.apple.filesystems.hfs.kext", false, true);
+ 					if (hfs != kOSReturnSuccess) {

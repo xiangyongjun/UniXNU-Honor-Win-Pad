@@ -1,0 +1,41 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -356,7 +356,7 @@
+ void
+ hes_spawn_row(unsigned slot, const char *text)
+ {
+-	if (slot >= 4 || hes_trace_active != 2 || hes_frozen ||
++	if (slot >= 5 || hes_trace_active != 2 || hes_frozen ||
+ 	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
+ 		return;
+ 	}
+@@ -478,7 +478,7 @@
+ 	}
+ 	dst[pos] = 0;
+ 	if (hes_trace_active == 2) {
+-		for (unsigned i = 0; i < (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE) ? 6U : 10U) && i < seq; i++) {
++		for (unsigned i = 0; i < (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE) ? 5U : 10U) && i < seq; i++) {
+ 			hes_draw(2164 - 24 * i, hes_history[(seq - i) % 10], i ? 0xffddddddU : 0xff60ffffU);
+ 		}
+ 	} else {
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -273,8 +273,17 @@
+ 			hes_user_row(3, msg);
+ 		}
+ 	}
++	if (pid == 1 && code == SYS_posix_spawn) {
++		extern void hes_spawn_row(unsigned, const char *);
++		static unsigned first_spawn;
++		if (!__atomic_exchange_n(&first_spawn, 1, __ATOMIC_RELAXED)) {
++			char row[64];
++			snprintf(row, sizeof(row), "FIRST SPAWN ERR %d", error);
++			hes_spawn_row(4, row);
++		}
++	}
+ 	if ((pid == 1 && code == SYS_posix_spawn) ||
+-	    (pid > 1 && (!strcmp(child_name, "echo") || !strcmp(child_name, "xpcproxy")))) {
++	    (pid > 1 && (!strncmp(child_name, "rc.temporary", 12) || !strcmp(child_name, "echo") || !strcmp(child_name, "xpcproxy")))) {
+ 		extern void hes_console_bytes(const char *, unsigned);
+ 		static unsigned observed;
+ 		unsigned bit = pid == 1 ? 1 : !strcmp(child_name, "xpcproxy") ? 2 :

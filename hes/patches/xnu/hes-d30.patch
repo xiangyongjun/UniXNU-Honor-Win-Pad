@@ -1,0 +1,24 @@
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -61,7 +61,7 @@
+     "     'IOProviderClass' = IOService;"
+     "     'IOExclaveProxy'  = 1:32;"
+     "   }"
+-#if defined(XNU_NATIVE_AES) && XNU_NATIVE_AES
++#if 1 /* HES: Darwin 26 SoftwareAES via IOResources */
+     "   ,{"
+     "     'IOClass'         = NativeAES;"
+     "     'IOProviderClass' = IOResources;"
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -2001,6 +2001,10 @@
+ 	if (!from_kernel && req->p && proc_pid(req->p) == 1) {
+ 		extern void hes_early_line(unsigned, const char *);
+ 		char msg[72];
++		extern volatile uint32_t native_aes_kat_status, native_aes_registered, native_aes_interface_status;
++		snprintf(msg, sizeof(msg), "AES KAT %u IO %u REGISTER %u", native_aes_kat_status,
++		    native_aes_interface_status, native_aes_registered);
++		hes_early_line(0, msg);
+ 		snprintf(msg, sizeof(msg), "HANDLER %s", namestring);
+ 		hes_early_line(0, msg);
+ 	}

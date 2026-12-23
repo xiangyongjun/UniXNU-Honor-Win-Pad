@@ -1,0 +1,53 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5856,6 +5856,19 @@
+ 	}
+ }
+ 
++extern "C" void hes_record(const char *);
++static void
++hesSlowServiceWait(const char *kind, const char *name, uint64_t start, unsigned status)
++{
++    uint64_t elapsed;
++    absolutetime_to_nanoseconds(mach_absolute_time() - start, &elapsed);
++    if (elapsed < NSEC_PER_SEC) return;
++    char line[96];
++    snprintf(line, sizeof(line), "MARK IOWAIT %s %.24s ms=%llu rc=%x",
++        kind, name ? name : "unknown", elapsed / 1000000ULL, status);
++    hes_record(line);
++}
++
+ IOReturn
+ IOService::waitQuietWithOptions( uint64_t timeout, IOOptionBits options )
+ {
+@@ -5900,7 +5913,9 @@
+ 	time = mach_absolute_time();
+ 	pendingRequests = false;
+ 	for (loops = 0; loops < timeoutExtensions; loops++) {
++		uint64_t hesStart = mach_absolute_time();
+ 		ret = waitForState( kIOServiceBusyStateMask, 0, timeout );
++		hesSlowServiceWait("quiet", getMetaClass()->getClassName(), hesStart, (unsigned)ret);
+ 
+ 		if (loops && (kIOReturnSuccess == ret)) {
+ 			time = mach_absolute_time() - time;
+@@ -6825,6 +6840,7 @@
+ 		    &cancelArgs);
+ 	}
+ 
++	uint64_t hesStart = mach_absolute_time();
+ 	LOCKWRITENOTIFY();
+ 	do{
+ 		result = (IOService *) copyExistingServices( matching,
+@@ -6863,6 +6879,12 @@
+ 		thread_set_thread_name(current_thread(), currentName);
+ 	}
+ #endif /* DEBUG || DEVELOPMENT */
++
++	if (notify) {
++		OSString *type = OSDynamicCast(OSString, matching->getObject(gIOProviderClassKey));
++		hesSlowServiceWait("match", type ? type->getCStringNoCopy() : NULL,
++		    hesStart, result ? 0U : 1U);
++	}
+ 
+ 	if (notify) {
+ 		notify->remove(); // dequeues

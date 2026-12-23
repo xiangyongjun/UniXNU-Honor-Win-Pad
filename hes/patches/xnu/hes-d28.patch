@@ -1,0 +1,42 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -79,6 +79,8 @@
+ extern int mach_trap_count;
+ #endif
+ 
++extern const char *syscallnames[];
++extern void hes_early_line(unsigned, const char *);
+ extern void hes_user_row(unsigned, const char *);
+ void hes_mach_event(struct proc *, int);
+ void
+@@ -91,6 +93,7 @@
+ 			char msg[72];
+ 			snprintf(msg, sizeof(msg), "PID1 MACH %u TRAP %d", n, trap);
+ 			hes_user_row(0, msg);
++			if (n <= 128) hes_early_line(0, msg);
+ 		}
+ 	}
+ }
+@@ -173,6 +176,10 @@
+ 		snprintf(msg, sizeof(msg), "PID1 BSD %u CALL %u TID %llu", seq, (unsigned)code,
+ 		    (unsigned long long)thread_tid(current_thread()));
+ 		hes_user_row(1, msg);
++		if (seq <= 256 || !(seq & 255)) {
++			snprintf(msg, sizeof(msg), "IN %u %u %s", seq, (unsigned)code, syscallnames[syscode]);
++			hes_early_line(0, msg);
++		}
+ 	}
+ 
+ #ifdef CONFIG_IOCOUNT_TRACE
+@@ -233,6 +240,11 @@
+ 		char msg[72];
+ 		snprintf(msg, sizeof(msg), "PID1 RETURN %u CALL %u ERR %d", seq, (unsigned)code, error);
+ 		hes_user_row(2, msg);
++		if (seq <= 256 || !(seq & 255)) {
++			char ret[72];
++			snprintf(ret, sizeof(ret), "OUT %u ERR %d %s", seq, error, syscallnames[syscode]);
++			hes_early_line(0, ret);
++		}
+ 		if (error) {
+ 			hes_user_row(3, msg);
+ 		}

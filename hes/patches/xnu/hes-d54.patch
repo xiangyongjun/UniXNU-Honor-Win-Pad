@@ -1,0 +1,23 @@
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -1840,7 +1840,20 @@
+ 		return 0;
+ 	}
+ 
++	/* D54: identify the signed image at the dictionary copy boundary. */
++	extern void hes_spawn_row(unsigned, const char *);
++	char line[79];
++	const unsigned char *hash = csblob->csb_cdhash;
++	snprintf(line, sizeof(line), "D54 COPY IN CD %02X%02X%02X%02X%02X%02X XML %u DER %u OBJ %u",
++	    hash[0], hash[1], hash[2], hash[3], hash[4], hash[5],
++	    csblob->csb_entitlements_blob ? (unsigned)ntohl(csblob->csb_entitlements_blob->length) : 0U,
++	    csblob->csb_der_entitlements_blob ? (unsigned)ntohl(csblob->csb_der_entitlements_blob->length) : 0U,
++	    csblob->csb_entitlements ? 1U : 0U);
++	hes_spawn_row(2, line);
+ 	*entitlements = csblob_entitlements_dictionary_copy(csblob);
++	snprintf(line, sizeof(line), "D54 COPY OUT CD %02X%02X%02X%02X%02X%02X DICT %u",
++	    hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], *entitlements ? 1U : 0U);
++	hes_spawn_row(2, line);
+ 	return 0;
+ }
+ 

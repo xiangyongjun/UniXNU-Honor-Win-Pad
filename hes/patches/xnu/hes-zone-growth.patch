@@ -1,0 +1,43 @@
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -2509,6 +2509,29 @@
+ 
+ #undef kalloc_ext
+ 
++/* HES: sample only the 4K variable zone when it reaches a new 64 MiB
++ * high-water band. Count is approximate, including CPU caches. Record
++ * the type requesting this allocation, never object pointers or contents. */
++extern void hes_record(const char *);
++static __attribute__((noinline)) void
++hes_zone_growth(zone_t z, kalloc_type_var_view_t view, vm_size_t bytes)
++{
++	static unsigned band[MAX_ZONES];
++	unsigned int zid = zone_index(z);
++	unsigned int count = zone_count_allocated(z);
++	if (count > z->z_elems_avail || zid >= MAX_ZONES) {
++		return;
++	}
++	unsigned int old = __atomic_load_n(&band[zid], __ATOMIC_RELAXED);
++	if ((count >> 14) > old && __atomic_compare_exchange_n(&band[zid], &old,
++	    count >> 14, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
++		char line[96];
++		snprintf(line, sizeof(line), "MARK Z4K z=%u n=%u size=%u %.38s",
++		    zid, count, (unsigned)bytes, view->kt_name ?: "unknown");
++		hes_record(line);
++	}
++}
++
+ __mockable struct kalloc_result
+ kalloc_ext(
+ 	void                   *kheap_or_kt_view,
+@@ -2549,6 +2572,10 @@
+ 	zstart = kalloc_use_early_heap(kheap, zstats, zstart, &flags);
+ 	z = kalloc_zone_for_size_with_flags(zstart, size, flags);
+ 	if (z) {
++		if (kt_view && kheap == KHEAP_KT_VAR && zone_elem_inner_size(z) == 4096 &&
++		    z->z_elems_avail >= 16384) {
++			hes_zone_growth(z, kt_view, size);
++		}
+ 		return kalloc_zone(z, zstats, flags, size);
+ 	} else {
+ 		return kalloc_large(kheap, size, flags, kt_hash, owner);

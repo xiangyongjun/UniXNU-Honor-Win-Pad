@@ -1,0 +1,44 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8962,6 +8962,9 @@
+ 		return;
+ 	}
+ 	native_gpu_addon_files = (int)count;
++	int pass_written = native_gpu_addon_written, pass_same = native_gpu_addon_same;
++	int pass_failed = native_gpu_addon_failed, pass_error = 0;
++
+ 	vfs_context_t ctx = vfs_context_current();
+ 	char path[192];
+ #if XNU_TARGET_OS_OSX
+@@ -9014,6 +9017,16 @@
+ 			}
+ 		}
+ #endif
++		if (error > 0 && !pass_error) pass_error = error;
++#if XNU_TARGET_OS_OSX
++		if (bundle_file && !strcmp(name, "GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal")) {
++			extern void hes_record(const char *);
++			char detail[96];
++			snprintf(detail, sizeof(detail), "SHIM Metal inflate=%d write=%d protect=%d",
++			    inflate_status, error, native_gpu_bundle_protect_error);
++			hes_record(detail);
++		}
++#endif
+ 		if (!strcmp(name, "bootshim/apfs_boot_util")) {
+ 			extern void hes_record(const char *);
+ 			char event[96];
+@@ -9040,6 +9053,14 @@
+ 			native_gpu_addon_written++;
+ 		}
+ 		at += (packed + 7) & ~7ULL;
++	}
++	{
++		extern void hes_record(const char *);
++		char report[96];
++		snprintf(report, sizeof(report), "SHIM pass written=%d same=%d failed=%d first=%d",
++		    native_gpu_addon_written - pass_written, native_gpu_addon_same - pass_same,
++		    native_gpu_addon_failed - pass_failed, pass_error);
++		hes_record(report);
+ 	}
+ #if XNU_TARGET_OS_OSX
+ 	if (saw_native_metal_bin && !saw_vulkan_dylib) {

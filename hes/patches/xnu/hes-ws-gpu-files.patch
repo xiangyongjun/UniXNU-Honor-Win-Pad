@@ -1,0 +1,30 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -374,6 +374,27 @@
+ 		char msg[96];
+ 		snprintf(msg, sizeof(msg), "OD seed %d %s err=%d", pid, syscallnames[syscode], error);
+ 		hes_record(msg);
++	}
++	if (!strcmp(child_name, "WindowServer")) {
++		int arg = -1;
++		switch (code) {
++		case SYS_openat: case SYS_openat_nocancel: case SYS_openat_dprotected_np:
++		case SYS_getattrlistat: case SYS_readlinkat: case SYS_fstatat64: arg = 1; break;
++		case SYS_open: case SYS_open_nocancel: case SYS_open_dprotected_np:
++		case SYS_stat64: case SYS_lstat64: case SYS_getattrlist:
++		case SYS_readlink: case SYS_access: arg = 0; break;
++		}
++		char gpu_path[256] = {0}, msg[96];
++
++		vm_size_t gpu_copied = 0;
++		if (arg >= 0 && !copyinstr((user_addr_t)uthread->uu_arg[arg], gpu_path, sizeof(gpu_path), &gpu_copied)) {
++			const char *item = strnstr(gpu_path, "NativeAdrenoMetal", sizeof(gpu_path));
++			if (!item) item = strnstr(gpu_path, "GPUBundles", sizeof(gpu_path));
++			if (item) {
++				snprintf(msg, sizeof(msg), "GPU FILE %d %s err=%d %.52s", pid, syscallnames[syscode], error, item);
++				hes_record(msg);
++			}
++		}
+ 	}
+ 	if (!strcmp(child_name, "opendirectoryd")) {
+ 		int arg = -1;

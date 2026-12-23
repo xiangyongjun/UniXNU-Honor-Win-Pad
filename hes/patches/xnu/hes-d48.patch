@@ -1,0 +1,57 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -312,6 +312,32 @@
+ 
+ 
+ // HES D8: the early TTBR0 mapping covers only the final scan lines.
++/* HES D48: map before panic, never allocate from the panic path. */
++static volatile uint32_t *hes_restart_reason;
++void hes_panic_fastboot(void);
++void
++hes_panic_fastboot(void)
++{
++	uint64_t freq, start, now;
++	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
++	if (!freq || freq > 0xffffffffULL) {
++		return;
++	}
++	__asm__ volatile("dsb sy\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(start) :: "memory");
++	do {
++		__asm__ volatile("yield\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(now));
++	} while (now - start < freq * 30ULL);
++	if (!hes_restart_reason) {
++		return;
++	}
++	/* Qualcomm IMEM bootloader request. No PMIC or storage writes. */
++	*hes_restart_reason = 0x77665500U;
++	__asm__ volatile("dsb sy\n\tmov x0, #9\n\tmovk x0, #0x8400, lsl #16\n\t"
++	    "mov x1, xzr\n\tmov x2, xzr\n\tmov x3, xzr\n\tsmc #0"
++	    ::: "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
++	    "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
++}
++
+ void hes_early_line(unsigned line, const char *text);
+ static volatile unsigned hes_trace_active;
+ static uintptr_t hes_trace_base;
+@@ -913,6 +939,10 @@
+ 	hes_early_line(0, "D12 16 ARM VM INIT");
+ 	arm_vm_init(xmaxmem, args);
+ 	// TTBR0 is gone. Access just the bottom of the active scanout via XNU.
++	vm_offset_t hes_imem = ml_io_map(0x14680000UL, 0x1000UL);
++	if (hes_imem) {
++		hes_restart_reason = (volatile uint32_t *)(hes_imem + 0x65c);
++	}
+ 	hes_trace_base = ml_io_map_wcomb(0xfd200000UL, 0x2a8000UL);
+ 	if (hes_trace_base != 0) {
+ 		hes_trace_active = 2;
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1272,6 +1272,8 @@
+ 			  extern void hes_panic_rows(const char *);
+ 			  hes_panic_rows(first_message);
+ 		  }
++		  extern void hes_panic_fastboot(void);
++		  hes_panic_fastboot();
+ 	  }
+ 	  hes_registers("CALLER REASON FLAGS", panic_caller, reason, panic_options_mask); }
+ 	/* For very early panics before XNU serial initialization. */

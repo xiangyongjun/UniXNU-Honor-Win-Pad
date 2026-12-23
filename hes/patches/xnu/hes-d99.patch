@@ -1,0 +1,131 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -517,69 +517,76 @@
+ }
+ void hes_trace_end(void);
+ void hes_trace_end(void) { hes_trace_active = 0; }
+-/* SPDX-License-Identifier: MIT
+- * smc2 and BR_WDT_STATUS from UniXNU/UniXNU-sheng, package/BootReset.c
+- * and BootResetCore.h at 632d260efe314b07a481d260367b4d4984a2c4b2.
+- * D83 also uses BR_WDT_PING from the same header. */
+-static uint64_t hes_sheng_smc2(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t *r2) {
+-  register uint64_t x0 __asm__("x0") = fid, x1 __asm__("x1") = a1, x2 __asm__("x2") = a2, x3 __asm__("x3") = 0;
+-  __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+-                   "x14", "x15", "x16", "x17");
+-  if (r2) { r2[0] = x1; r2[1] = x2; r2[2] = x3; }
+-  return x0;
+-}
+-
+-/* D83: sheng inherited timer path. Never arm or reconfigure a timer. */
++/* D99: single HFS-started worker, HES-W00 PMK8850 only. Keep the D98
++ * timeout and reset policy untouched. No retries after a bus error. */
+ static unsigned hes_pings, hes_result = ~0u;
+-static uint64_t hes_samples[2][3];
+-static uint64_t hes_x2_log[4][2];
+-static unsigned hes_queries;
++static volatile uint32_t *
++hes_map_reg(uintptr_t pa)
++{
++    vm_offset_t va = ml_io_map(pa & ~0xfffUL, 0x1000UL);
++    return va ? (volatile uint32_t *)(va + (pa & 0xfffUL)) : NULL;
++}
++
++static unsigned
++hes_wait_spmi(volatile uint32_t *ch)
++{
++    for (unsigned n = 0; n < 100000; ++n) {
++        uint32_t st = ch[2];
++        if (st & 1u) {
++            __asm__ volatile("dmb sy" ::: "memory");
++            return (st & 0x7eu) ? 0x100u | (st & 0x7fu) : 0;
++        }
++    }
++    return 0x200u;
++}
++
++static unsigned
++hes_pet_pmic(void)
++{
++    static volatile uint32_t *core, *map, *owner, *obs, *ch;
++    const unsigned id = 609;
++    if (!core) {
++        core = hes_map_reg(0x0c400000);
++        map = hes_map_reg(0x0c403000 + 4 * id);
++        owner = hes_map_reg(0x0c42a000 + 4 * id);
++        obs = hes_map_reg(0x0c4c0000 + 0x20 * id);
++        ch = hes_map_reg(0x0c900000 + 0x200 * id);
++    }
++    if (!core || !map || !owner || !obs || !ch) { return 1; }
++    if (core[0] != 0x80000001u || (core[1] & 0x1fffu) <= id) { return 2; }
++    if ((*map & 0x1fffu) != 0x15 || (*owner & 7u)) { return 3; }
++    static const uint8_t reg[] = {0x46, 0x4a, 0x4b, 0x50, 0x47};
++    static const uint8_t expected[] = {0x80, 0x4c, 0x1d, 7, 0};
++    for (unsigned i = 0; i < sizeof(reg); ++i) {
++        obs[0] = (1u << 27) | ((unsigned)reg[i] << 4);
++        __asm__ volatile("dsb sy" ::: "memory");
++        unsigned err = hes_wait_spmi(obs);
++        if (err) { return 0x1000u | err; }
++        if ((obs[6] & 0xffu) != expected[i]) { return 0x400u | reg[i]; }
++    }
++    if ((*map & 0x1fffu) != 0x15 || (*owner & 7u)) { return 3; }
++    ch[4] = 0x80;
++    __asm__ volatile("dsb sy" ::: "memory");
++    ch[0] = 0x47u << 4;
++    __asm__ volatile("dsb sy" ::: "memory");
++    return hes_wait_spmi(ch);
++}
++
+ int hes_service_inherited_timer(void);
+ int
+ hes_service_inherited_timer(void)
+ {
+-    uint64_t before[3] = {0}, after[3] = {0};
+-    uint64_t rc = hes_sheng_smc2(0x86000006u, 0, 0, before);
+-    /* HES stock UEFI checks bit zero of the status response in x1. */
+-    unsigned active = (unsigned)(before[0] & 1);
+-    if (!rc && active) {
+-        rc = hes_sheng_smc2(0x86000007u, 0, 0, NULL);
+-    }
+-    if (!rc && active) {
+-        rc = hes_sheng_smc2(0x86000006u, 0, 0, after);
+-    }
+-    for (unsigned i = 0; i < 3; ++i) {
+-        __atomic_store_n(&hes_samples[0][i], before[i], __ATOMIC_RELAXED);
+-        __atomic_store_n(&hes_samples[1][i], after[i], __ATOMIC_RELAXED);
+-    }
+-    __atomic_store_n(&hes_result, (unsigned)rc, __ATOMIC_RELEASE);
+-    if (rc) {
+-        return 0;
+-    }
+-    unsigned slot = __atomic_load_n(&hes_queries, __ATOMIC_RELAXED) % 4;
+-    __atomic_store_n(&hes_x2_log[slot][0], before[1], __ATOMIC_RELAXED);
+-    __atomic_store_n(&hes_x2_log[slot][1], after[1], __ATOMIC_RELAXED);
+-    if (active) {
+-        __atomic_add_fetch(&hes_pings, 1, __ATOMIC_RELEASE);
+-    }
+-    __atomic_add_fetch(&hes_queries, 1, __ATOMIC_RELEASE);
+-    return 1;
++    unsigned rc = hes_pet_pmic();
++    if (!rc) { __atomic_add_fetch(&hes_pings, 1, __ATOMIC_RELEASE); }
++    __atomic_store_n(&hes_result, rc, __ATOMIC_RELEASE);
++    return rc == 0;
+ }
+ 
+ static void
+ hes_watchdog_sample(char *out, unsigned size, const char *label)
+ {
+-    unsigned count = __atomic_load_n(&hes_queries, __ATOMIC_ACQUIRE);
+     unsigned rc = __atomic_load_n(&hes_result, __ATOMIC_ACQUIRE);
+-    unsigned rows = count < 4 ? count : 4;
+-    for (unsigned i = 0; i < rows; ++i) {
+-        unsigned index = count - rows + i;
+-        snprintf(out, size, "Q%u X2 %llu", index + 1,
+-            (unsigned long long)__atomic_load_n(&hes_x2_log[index % 4][0], __ATOMIC_RELAXED));
+-        hes_draw(1948 + 24 * i, out, 0xff90ff90U);
+-    }
+-    snprintf(out, size, "%s X1 %016llX PING %u RC %08X", label,
+-        (unsigned long long)__atomic_load_n(&hes_samples[0][0], __ATOMIC_RELAXED),
++    snprintf(out, size, "D99 %s PMIC %u RC %08X", label + 4,
+         __atomic_load_n(&hes_pings, __ATOMIC_ACQUIRE), rc);
+ }
+ 

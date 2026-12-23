@@ -1,0 +1,28 @@
+--- a/bsd/kern/kern_prot.c
++++ b/bsd/kern/kern_prot.c
+@@ -157,6 +157,10 @@
+ int
+ getpid(proc_t p, __unused struct getpid_args *uap, int32_t *retval)
+ {
++	if (proc_getpid(p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		hes_early_line(0, "PID 1 USER GETPID RECEIVED");
++	}
+ 	*retval = proc_getpid(p);
+ 	return 0;
+ }
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9982,6 +9982,12 @@
+ 		}
+ 	}
+ 
++	{
++		extern void hes_early_line(unsigned, const char *);
++		char msg[64];
++		snprintf(msg, sizeof(msg), "PID 1 EXEC ERRNO %d", error);
++		hes_early_line(0, msg);
++	}
+ 	panic("Process 1 exec of %s failed, errno %d", ((i == 0) ? "<null>" : init_programs[i - 1]), error);
+ }
+ 

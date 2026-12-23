@@ -1,0 +1,124 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -681,6 +681,20 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++	// HES D6: only map the 2 MiB containing the diagnostic row.
++	// TTBR0 L1[3], L2[490], EL1 RW, AF, device, PXN and UXN.
++	ldr x16, [x25, #24]
++	cbnz x16, Lbootstrap_tables_exhausted
++	add x16, x25, #(BOOTSTRAP_TABLE_BYTES >> 12), lsl #12
++	sub x16, x16, #4096
++	cmp x2, x16
++	b.hs Lbootstrap_tables_exhausted
++	movz x17, #0x040d
++	movk x17, #0xfd40, lsl #16
++	movk x17, #0x0060, lsl #48
++	str x17, [x16, #3920]
++	orr x16, x16, #3
++	str x16, [x25, #24]
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+@@ -830,6 +844,23 @@
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+ 	isb		sy
++	cbnz x21, 95f
++
++	movz x16, #23136
++	movk x16, #64838, lsl #16
++	movz w17, #65535
++	movk w17, #65280, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
++95:
+ 
+ #if !VMAPPLE
+ 	MOV64	x1, SCTLR_EL1_DEFAULT
+@@ -895,6 +926,22 @@
+ 	mov	lr, x21
+ #endif
+ 
++	// HES D6: cold path only
++
++	movz x16, #22992
++	movk x16, #64838, lsl #16
++	movz w17, #65535
++	movk w17, #65535, lsl #16
++	mov x8, #24
++91:	mov x9, #24
++92:	str w17, [x16], #4
++	sub x9, x9, #1
++	cbnz x9, 92b
++	add x16, x16, #4096
++	add x16, x16, #1568
++	sub x8, x8, #1
++	cbnz x8, 91b
++	dsb sy
+ 	// Return to arm_init()
+ 	ret
+ 
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -357,7 +357,25 @@
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++	// HES D6: TTBR0 diagnostic row before VM initialization.
++	for (unsigned int y = 0; y < 24; y++) {
++		volatile uint32_t *row = (volatile uint32_t *)(0xfd465940UL + 5760UL*y);
++		for (unsigned int x = 0; x < 24; x++) {
++			row[x] = 0xffff8000U;
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++
+ 	arm_slide_rebase_and_sign_image();
++
++	// HES D6: TTBR0 diagnostic row before VM initialization.
++	for (unsigned int y = 0; y < 24; y++) {
++		volatile uint32_t *row = (volatile uint32_t *)(0xfd4658b0UL + 5760UL*y);
++		for (unsigned int x = 0; x < 24; x++) {
++			row[x] = 0xff80ff00U;
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
+ 
+ 	arm_static_if_init(args);
+ 
+@@ -376,7 +394,25 @@
+ 	BootCpuData.jop_key = ml_default_jop_pid();
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++	// HES D6: TTBR0 diagnostic row before VM initialization.
++	for (unsigned int y = 0; y < 24; y++) {
++		volatile uint32_t *row = (volatile uint32_t *)(0xfd465820UL + 5760UL*y);
++		for (unsigned int x = 0; x < 24; x++) {
++			row[x] = 0xff8888ffU;
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	// HES D6: TTBR0 diagnostic row before VM initialization.
++	for (unsigned int y = 0; y < 24; y++) {
++		volatile uint32_t *row = (volatile uint32_t *)(0xfd465790UL + 5760UL*y);
++		for (unsigned int x = 0; x < 24; x++) {
++			row[x] = 0xffff8080U;
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++
+ 	boot_progress_init();
+ 
+ #if __arm64__

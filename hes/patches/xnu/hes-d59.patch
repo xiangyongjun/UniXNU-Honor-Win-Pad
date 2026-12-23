@@ -1,0 +1,28 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -1612,6 +1612,25 @@
+ {
+ 	OSDictionary *entitlements;
+ 	OSObject *value;
++
++	/* D59: request the signed value from AMFI without materializing all keys. */
++	if (vnode && entitlement && amfi && amfi->OSEntitlements.version == 2 &&
++	    amfi->OSEntitlements.copyEntitlementAsOSObject) {
++		struct cs_blob *blob = csvnode_get_blob(vnode, offset);
++		const void *context = blob ? csblob_os_entitlements_get(blob) : NULL;
++		if (context) {
++			void *object = NULL;
++			kern_return_t status = amfi->OSEntitlements.copyEntitlementAsOSObject(
++				context, entitlement, &object);
++			if (status == KERN_SUCCESS && object) {
++				return static_cast<OSObject *>(object);
++			}
++			if (status == KERN_NOT_FOUND && !object) {
++				return NULL;
++			}
++			/* Preserve the dictionary lookup on unsupported or ambiguous results. */
++		}
++	}
+ 
+ 	entitlements = copyClientEntitlementsVnode(vnode, offset);
+ 	if (entitlements == NULL) {

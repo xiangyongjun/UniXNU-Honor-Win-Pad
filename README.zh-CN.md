@@ -23,7 +23,7 @@
 
 本仓库是 [UniXNU](https://github.com/UniXNU/UniXNU) 的工作分支，用于适配 **荣耀 WIN 平板**。设备专属改动保留在本仓库，通用改动请提交到上游。
 
-> **适配进行中：** 荣耀 WIN 平板的适配刚起步，本仓库不承诺提供已验证可启动的镜像。进展见下方清单，构建与启动方法参见[移植指南](https://unixnu.com/zh/porting/)。
+> **已在 HES-W00 真机上进入 Finder。** 桌面仍有黑块和闪烁，Dock、图标和右侧菜单缺失，触控无响应，并出现过内核超时重启。仓库提供[适配源码、实测记录和离线测试](hes/README.md)，不包含可刷写镜像。
 
 > **迁移通知：** 请按[迁移指南](https://unixnu.com/zh/porting/migration)更新设备仓库，接入共享 SoC 支持并统一组件名称。
 
@@ -43,29 +43,27 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 | --- | --- |
 | 设备 | 荣耀 WIN 平板（Honor Win Pad / Honor Win Tab） |
 | 认证型号 | HES-W00（荣耀官网支持页与认证信息） |
-| SoC | 高通 SM8850，第五代骁龙 8 至尊版（Snapdragon 8 Elite Gen 5）；具体子型号仍需从真机读取 |
+| SoC | 高通 SM8850P，第五代骁龙 8 至尊版（Snapdragon 8 Elite Gen 5） |
 | GPU | Adreno 840 |
 | 屏幕 | 8.4 英寸 OLED，2304 × 1440，最高 240Hz，480Hz 触控采样 |
 | 内存 / 存储 | LPDDR5X Ultra、UFS 4.1；12/16 GB + 256/512 GB |
 | 系统 | MagicOS 11（基于 Android 17），2026 年 10 月发布 |
-| 板级代号 | 尚未公开；目前只有 HES-W00 与项目名 “Win” 两个公开标识 |
+| 设备标识 | fastboot 产品名 `canoe`，板级配置 `HES_W00_VA` |
 
 来源：[荣耀官方参数](https://www.honor.com/cn/tablets/honor-win/spec/)、[荣耀支持页](https://www.honor.com/cn/support/products/tablets/honor-win/)、[GSMChoice](https://www.gsmchoice.com/en/catalogue/honor/win-pad/)。爆料中的 “Barrett” 代号指荣耀 WIN 2 手机系列，不是这款平板。
 
-项目中已有多个 SM8850 设备记录可参考：[pudding](https://unixnu.com/zh/devices/pudding)、[pandora](https://unixnu.com/zh/devices/pandora)、[myron](https://unixnu.com/zh/devices/myron)；但 `UniXNU-sm8850-common` 尚未发布（截至 2026-11-29），共享 SoC 支持仍是本地草案。建设备仓库前请先阅读[选择并添加 SoC 支持](https://unixnu.com/zh/porting/soc-support)。
+### 适配进度
 
-### 适配清单
+[HES 设备目录](hes/)包含板级配置、设备树、UEFI 生成脚本、XNU 补丁、驱动和测试。SM8850 共享支持和组件版本见 [feeds.toml](hes/feeds.toml) 与 [unixnu.lock](hes/unixnu.lock)。
 
-进展以本仓库提交记录和适配记录为准；每完成一项请更新下方清单。
+- [x] 确认 HES-W00 硬件、屏幕模式、保留内存和只读存储路径
+- [x] 验证 UEFI、DarwinBoot、4 KiB XNU 和临时 Data 桌面启动链路
+- [x] 实机记录 UFS 多队列读取、DPU 送显及 Finder、Dock 进程启动
+- [ ] 实机验证 A840 合成修正，恢复完整菜单、图标和 Dock，消除闪烁
+- [ ] 验证 Goodix 真实触点、拖动和抬起，定位长时间禁止抢占的调用点
+- [ ] 完成启动性能、稳定性、Wi-Fi、音频及电源管理验证
 
-- [x] 确认公开身份：HES-W00、SM8850 第五代骁龙 8 至尊版、Adreno 840、8.4 英寸 240Hz OLED
-- [ ] 从真机收集其余板级输入：厂商 DTS/固件、屏幕与触摸控制器、UFS 分区几何、Wi-Fi、音频、电池信息
-- [ ] 建立或固定 `UniXNU-sm8850-common`（尚未发布）并选定组件版本
-- [ ] 基于 `examples/device` 建立设备仓库：板级配置、DTS、defconfig、分区表
-- [ ] 集成 UEFI 固件，验证 固件 → UEFI → DarwinBoot 的启动链路
-- [ ] 点亮 framebuffer 显示与触摸输入
-- [ ] 适配存储/UFS、Wi-Fi、音频、GPU 与电源管理
-- [ ] 运行适配记录与打包检查，构建启动镜像并在真机上验证
+在装有 Xcode 的 Apple Silicon Mac 上运行 `PYTHON=python3.14 bash hes/test-offline.sh` 可复验基础测试。外部依赖和私有输入见[开发指南](hes/README.md)。
 
 ## 仓库
 
@@ -73,11 +71,13 @@ UniXNU 为不同 SoC 和设备的移植提供共享构建工具、ARM64 支持�
 | --- | --- |
 | [UniXNU-Honor-Win-Pad](https://github.com/xiangyongjun/UniXNU-Honor-Win-Pad) | 本分支：荣耀 WIN 平板适配工作 |
 | [UniXNU](https://github.com/UniXNU/UniXNU) | 构建工具、组件目录、ARM64 支持、OS 配置、UEFI package、文档 |
+| [UniXNU-sm8850-common](https://github.com/Sunshineix/UniXNU-sm8850-common) | HES 采用的 SM8850 共享支持 |
+| [UniXNU-iceland](https://github.com/zhangxucheng018/UniXNU-iceland) | Adreno 840 适配参考 |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | SM8550 共享支持 |
 | [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | 小米平板 6S Pro |
 | [uefi-sheng](https://github.com/UniXNU/uefi-sheng) | 小米平板 6S Pro 的 UEFI 固件 |
 
-克隆时使用 `--recurse-submodules`。
+根目录保留了上游框架。HES 使用独立固定版本的依赖，准备方式见 [HES 开发指南](hes/README.md)。
 
 ## 参与贡献
 

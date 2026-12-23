@@ -1,0 +1,40 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -35,6 +35,10 @@
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IOUserClient.h>
+ #include <libkern/c++/OSAllocation.h>
++#include <libkern/c++/OSKext.h>
++
++extern "C" void hes_early_line(unsigned, const char *);
++extern "C" void hes_registers(const char *, uint64_t, uint64_t, uint64_t);
+ 
+ extern "C" {
+ #include <libkern/amfi/amfi.h>
+@@ -883,6 +887,26 @@
+ 				rootName[1] = 'd';                                                              /* Build root name */
+ 				rootName[2] = (char) dchar;                                                     /* Build root name */
+ 				rootName[3] = 0;                                                                /* Build root name */
++				// A memory disk has no hardware provider to trigger IOKit matching.
++				if (xchar == 0) {
++					hes_early_line(0, "MD0 FOUND - START STORAGE");
++					OSReturn storage = OSKext::loadKextWithIdentifier(
++					    "com.apple.iokit.IOStorageFamily", false, true);
++					extern const OSSymbol *gIOMediaKey; bool media = OSMetaClass::getMetaClassWithName(gIOMediaKey) != nullptr;
++					if (!media) {
++						hes_early_line(1, "IOMEDIA NOT REGISTERED");
++						hes_registers("STORAGE STATUS", (uint32_t)storage, 0, 0);
++						panic("HES md0 missing IOMedia");
++					}
++					hes_early_line(0, "IOMEDIA READY - START HFS");
++					OSReturn hfs = OSKext::loadKextWithIdentifier(
++					    "com.apple.filesystems.hfs.kext", false, true);
++					if (hfs != kOSReturnSuccess) {
++						hes_registers("HFS STATUS", (uint32_t)hfs, 0, 0);
++					} else {
++						hes_early_line(0, "HFS START OK");
++					}
++				}
+ 				IOLog("BSD root: %s, major %d, minor %d\n", rootName, major(*root), minor(*root));
+ 				*oflags = 0;                                                                    /* Show that this is not network */
+ 

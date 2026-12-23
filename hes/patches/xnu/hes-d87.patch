@@ -1,0 +1,64 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -534,4 +534,5 @@
+ static uint64_t hes_samples[2][3];
+ static uint64_t hes_x2_log[4][2];
++static unsigned hes_queries;
+ int hes_service_inherited_timer(void);
+ int
+@@ -540,8 +541,10 @@
+     uint64_t before[3] = {0}, after[3] = {0};
+     uint64_t rc = hes_sheng_smc2(0x86000006u, 0, 0, before);
+-    if (!rc) {
++    /* HES stock UEFI checks bit zero of the status response in x1. */
++    unsigned active = (unsigned)(before[0] & 1);
++    if (!rc && active) {
+         rc = hes_sheng_smc2(0x86000007u, 0, 0, NULL);
+     }
+-    if (!rc) {
++    if (!rc && active) {
+         rc = hes_sheng_smc2(0x86000006u, 0, 0, after);
+     }
+@@ -554,8 +557,11 @@
+         return 0;
+     }
+-    unsigned slot = __atomic_load_n(&hes_pings, __ATOMIC_RELAXED) % 4;
++    unsigned slot = __atomic_load_n(&hes_queries, __ATOMIC_RELAXED) % 4;
+     __atomic_store_n(&hes_x2_log[slot][0], before[1], __ATOMIC_RELAXED);
+     __atomic_store_n(&hes_x2_log[slot][1], after[1], __ATOMIC_RELAXED);
+-    __atomic_add_fetch(&hes_pings, 1, __ATOMIC_RELEASE);
++    if (active) {
++        __atomic_add_fetch(&hes_pings, 1, __ATOMIC_RELEASE);
++    }
++    __atomic_add_fetch(&hes_queries, 1, __ATOMIC_RELEASE);
+     return 1;
+ }
+@@ -564,15 +570,16 @@
+ hes_watchdog_sample(char *out, unsigned size, const char *label)
+ {
+-    unsigned count = __atomic_load_n(&hes_pings, __ATOMIC_ACQUIRE);
++    unsigned count = __atomic_load_n(&hes_queries, __ATOMIC_ACQUIRE);
+     unsigned rc = __atomic_load_n(&hes_result, __ATOMIC_ACQUIRE);
+     unsigned rows = count < 4 ? count : 4;
+     for (unsigned i = 0; i < rows; ++i) {
+         unsigned index = count - rows + i;
+-        snprintf(out, size, "P%u X2 PRE %016llX POST %016llX", index + 1,
+-            (unsigned long long)__atomic_load_n(&hes_x2_log[index % 4][0], __ATOMIC_RELAXED),
+-            (unsigned long long)__atomic_load_n(&hes_x2_log[index % 4][1], __ATOMIC_RELAXED));
++        snprintf(out, size, "Q%u X2 %llu", index + 1,
++            (unsigned long long)__atomic_load_n(&hes_x2_log[index % 4][0], __ATOMIC_RELAXED));
+         hes_draw(1948 + 24 * i, out, 0xff90ff90U);
+     }
+-    snprintf(out, size, "%s PING %u RC %08X", label, count, rc);
++    snprintf(out, size, "%s X1 %016llX PING %u RC %08X", label,
++        (unsigned long long)__atomic_load_n(&hes_samples[0][0], __ATOMIC_RELAXED),
++        __atomic_load_n(&hes_pings, __ATOMIC_ACQUIRE), rc);
+ }
+ 
+@@ -581,5 +588,5 @@
+ {
+ 	char sample[79];
+-	if (scan == 2044 && text && !strncmp(text, "D85 ", 4)) {
++	if (scan == 2044 && text && !strncmp(text, "D87 ", 4)) {
+ 		hes_watchdog_sample(sample, sizeof(sample), text);
+ 		text = sample;

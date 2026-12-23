@@ -1,0 +1,57 @@
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -442,6 +442,54 @@
+ 				hes_record(msg);
+ 			}
+ 		}
++	}
++	/* HES: observe only. Never log database paths, contents or credentials. */
++	if (!strcmp(child_name, "authd") || !strcmp(child_name, "securityd_system")) {
++		int slot = -1;
++		switch (code) {
++		case SYS_openat: case SYS_openat_nocancel: case SYS_openat_dprotected_np:
++		case SYS_unlinkat: case SYS_fstatat64: case SYS_mkdirat: slot = 1; break;
++		case SYS_open: case SYS_open_nocancel: case SYS_open_dprotected_np:
++		case SYS_guarded_open_np: case SYS_guarded_open_dprotected_np:
++		case SYS_access: case SYS_unlink: case SYS_stat64: case SYS_mkdir: slot = 0; break;
++		}
++		const char *label = NULL;
++		if (slot >= 0) {
++			char path[192] = {0};
++			vm_size_t copied = 0;
++			if (!copyinstr((user_addr_t)uthread->uu_arg[slot], path, sizeof(path), &copied)) {
++				if (strnstr(path, "auth.db", sizeof(path))) label = "db";
++				else if (strnstr(path, "authorization.plist", sizeof(path))) label = "policy";
++				else if (strnstr(path, "Keychains/", sizeof(path))) label = "keychain";
++			}
++		}
++		if (error && !label && (code == SYS_fcntl || code == SYS_fcntl_nocancel ||
++		    code == SYS_mmap || code == SYS_fsync || code == SYS_ftruncate ||
++		    code == SYS_pwrite || code == SYS_pwrite_nocancel || code == SYS_write ||
++		    code == SYS_write_nocancel || error == ENOSPC || error == EROFS || error == EIO ||
++		    (slot >= 0 && (error == EPERM || error == EACCES)))) label = "other";
++		static unsigned failures, successes;
++		if (label && __atomic_fetch_add(error ? &failures : &successes, 1, __ATOMIC_RELAXED) < 48) {
++			char line[96];
++			snprintf(line, sizeof(line), "OD DB %d %.16s %s %s err=%d", pid, child_name, label, syscallnames[syscode], error);
++			hes_record(line);
++		}
++	}
++	if (!strcmp(child_name, "WindowServer") && code == SYS_map_with_linking_np) {
++		/* First mwl_region field is an int fd, shared by all regions. */
++		int fd = -1;
++		if (uthread->uu_arg[1] && !copyin((user_addr_t)uthread->uu_arg[0], &fd, sizeof(fd)) &&
++		    (unsigned)fd < 1024 && __atomic_load_n(&hes_gpu_fd_pid[fd], __ATOMIC_RELAXED) == (unsigned)pid) {
++			char line[96];
++			snprintf(line, sizeof(line), "GPU LINK %d regions=%u err=%d", pid, (unsigned)uthread->uu_arg[1], error);
++			hes_record(line);
++		}
++	}
++	if (!strcmp(child_name, "apfs_boot_util") && (code == SYS_write || code == SYS_write_nocancel) &&
++	    uthread->uu_arg[0] == 2 && uthread->uu_arg[2] >= 10 && uthread->uu_arg[2] < 96) {
++		char line[96] = {0};
++		if (!copyin((user_addr_t)uthread->uu_arg[1], line, (size_t)uthread->uu_arg[2]) &&
++		    !strncmp(line, "GPU PROBE ", 10)) hes_record(line);
+ 	}
+ 	if (!strcmp(child_name, "opendirectoryd")) {
+ 		int arg = -1;

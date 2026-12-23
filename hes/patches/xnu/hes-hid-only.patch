@@ -1,0 +1,33 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -3840,6 +3840,8 @@
+ }
+ 
+ 
++extern "C" void hes_record(const char *);
++TUNABLE(bool, hes_hid_only, "hes-hid-only", false);
+ TUNABLE(bool, iokit_print_verbose_match_logs, "iokit_print_verbose_match_logs", false);
+ 
+ /*
+@@ -5049,7 +5051,10 @@
+ 			entryID   = service->getRegistryEntryID();
+ 			serverTag = OSNumber::withNumber(entryID, 64);
+ 
+-			if (kIODKDisableDextLaunch & gIODKDebug) {
++			// HES desktop isolation: only Apple's HID server reaches the normal
++			// DriverKit launch and entitlement checks. A full disable still wins.
++			bool hesHid = hes_hid_only && serverName->isEqualTo("com.apple.driverkit.AppleUserHIDDrivers");
++			if ((kIODKDisableDextLaunch & gIODKDebug) || (hes_hid_only && !hesHid)) {
+ 				DKLOG(DKS " dext launches are disabled \n", DKN(service));
+ 				service->detach(this);
+ 				OSSafeReleaseNULL(serverName);
+@@ -5088,7 +5093,9 @@
+ 			sym = OSSymbol::withString(serverName);
+ 			bool reuse = service->propertyExists(gIOUserServerOneProcessKey);
+ 			serverDUI = OSDynamicCast(OSData, service->getProperty(kOSBundleDextUniqueIdentifierKey));
++			if (hesHid) hes_record("MARK THP DEXT BEGIN");
+ 			userServer = IOUserServer::launchUserServer(this, service, bundleID, sym, serverTag, reuse, serverDUI);
++			if (hesHid) hes_record(userServer ? "MARK THP DEXT SERVER" : "MARK THP DEXT FAIL");
+ 			OSSafeReleaseNULL(sym);
+ 			OSSafeReleaseNULL(serverTag);
+ 			OSSafeReleaseNULL(serverName);

@@ -1,0 +1,118 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -320,11 +320,42 @@
+ static unsigned hes_busy;
+ static char hes_history[10][79];
+ static void hes_draw(unsigned, const char *, unsigned);
++static char hes_output[4][79];
++static unsigned hes_col, hes_lines;
++void hes_console_bytes(const char *, unsigned);
++void
++hes_console_bytes(const char *buf, unsigned len)
++{
++	if (hes_trace_active != 2 || hes_frozen || !len ||
++	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
++		return;
++	}
++	for (unsigned i = 0; i < len; ++i) {
++		unsigned char c = buf[i];
++		if (c == 13) continue;
++		if (c == 10 || hes_col == 78) {
++			if (hes_col) {
++				for (unsigned j = 0; j < 3; ++j)
++					for (unsigned k = 0; k < 79; ++k)
++						hes_output[j][k] = hes_output[j+1][k];
++				hes_col = 0;
++				hes_output[3][0] = 0;
++			}
++			if (c == 10) continue;
++		}
++		hes_output[3][hes_col++] = (c >= 32 && c < 127) ? c : ' ';
++		hes_output[3][hes_col] = 0;
++	}
++	hes_lines = 1;
++	for (unsigned i = 0; i < 4; ++i)
++		hes_draw(1840 + i * 24, hes_output[i], 0xff90ff90U);
++	__atomic_store_n(&hes_busy, 0, __ATOMIC_RELEASE);
++}
+ void hes_user_row(unsigned slot, const char *text);
+ void
+ hes_user_row(unsigned slot, const char *text)
+ {
+-	if (hes_trace_active != 2 || slot >= 4 || hes_frozen ||
++	if (hes_trace_active != 2 || slot >= 4 || hes_lines || hes_frozen ||
+ 	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
+ 		return;
+ 	}
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -716,7 +716,17 @@
+ write(struct proc *p, struct write_args *uap, user_ssize_t *retval)
+ {
+ 	__pthread_testcancel(1);
+-	return write_nocancel(p, (struct write_nocancel_args *)uap, retval);
++	int rc = write_nocancel(p, (struct write_nocancel_args *)uap, retval);
++	if (!rc && *retval > 0 && (uap->fd == 1 || uap->fd == 2) && proc_pid(p) == 1) {
++		extern void hes_console_bytes(const char *, unsigned);
++		static unsigned writes;
++		if (__atomic_add_fetch(&writes, 1, __ATOMIC_RELAXED) <= 128) {
++			char buf[256];
++			unsigned len = (unsigned)MIN((uint64_t)*retval, sizeof(buf));
++			if (!copyin(uap->cbuf, buf, len)) hes_console_bytes(buf, len);
++		}
++	}
++	return rc;
+ }
+ 
+ int
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -1231,6 +1231,12 @@
+ 	 *		avoid making name2oid needlessly complex.
+ 	 */
+ 	lck_rw_lock_shared(&sysctl_geometry_lock);
++	if (req->p && proc_pid(req->p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[72];
++		snprintf(msg, sizeof(msg), "LOOKUP %s", p);
++		hes_early_line(0, msg);
++	}
+ 	error = name2oid(p, oid, &len);
+ 	lck_rw_done(&sysctl_geometry_lock);
+ 
+@@ -1992,10 +1998,22 @@
+ 	    ptrauth_function_pointer_type_discriminator(typeof(oid_handler)));
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++	if (!from_kernel && req->p && proc_pid(req->p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[72];
++		snprintf(msg, sizeof(msg), "HANDLER %s", namestring);
++		hes_early_line(0, msg);
++	}
+ 	if ((oid->oid_kind & CTLTYPE) == CTLTYPE_NODE) {
+ 		i = oid_handler(oid, name + indx, (int)(namelen - indx), req);
+ 	} else {
+ 		i = oid_handler(oid, oid->oid_arg1, oid->oid_arg2, req);
++	}
++	if (!from_kernel && req->p && proc_pid(req->p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[72];
++		snprintf(msg, sizeof(msg), "HANDLER RETURN %d", i);
++		hes_early_line(0, msg);
+ 	}
+ 	error = i;
+ 
+@@ -2079,6 +2097,12 @@
+ 		return error;
+ 	}
+ 
++	if (proc_pid(p) == 1) {
++		extern void hes_early_line(unsigned, const char *);
++		char msg[72];
++		snprintf(msg, sizeof(msg), "MIB %d %d LEN %u", name[0], name[1], (unsigned)uap->namelen);
++		hes_early_line(0, msg);
++	}
+ 	AUDIT_ARG(ctlname, name, uap->namelen);
+ 
+ 	if (uap->newlen > SIZE_T_MAX) {

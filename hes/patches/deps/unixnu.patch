@@ -1,0 +1,213 @@
+diff --git a/scripts/build-native-metal-plugin.py b/scripts/build-native-metal-plugin.py
+index 772cfd4..199d6e5 100755
+--- a/scripts/build-native-metal-plugin.py
++++ b/scripts/build-native-metal-plugin.py
+@@ -20,6 +20,7 @@ import os
+ from pathlib import Path
+ import plistlib
+ import re
++import shlex
+ import shutil
+ import struct
+ import subprocess
+@@ -260,6 +261,7 @@ def ensure_fresh_rust_workspace(work: Path, cargo: str, rust_manifest: Path, car
+     """Clean NativeMetal workspace Rust crates when source tree, revision, or Rust content changes."""
+     stamp_path = work / 'rust-source-stamp.json'
+     current_stamp = compute_rust_source_stamp(source, driver_rev, rust_crate, rust_triple=rust_triple)
++    current_stamp['hes_a840_only'] = os.getenv('HES_A840_ONLY') == '1'
+     prev_stamp = None
+     if stamp_path.is_file():
+         try:
+@@ -554,6 +556,10 @@ def ensure_desktop_seed_air_cache_tar(source: Path, mesa_src: Path, mesa_host: P
+             return None
+ 
+         seed_key_hasher = compiler_hash.copy()
++        chip_args = []
++        if os.getenv('HES_A840_ONLY') == '1':
++            chip_args = ['--chip', '0x44050a31']
++            seed_key_hasher.update(b'HES-A840-44050a31')
+         for digest in sorted(slices_by_sha):
+             seed_key_hasher.update(digest.encode())
+         seed_key = seed_key_hasher.hexdigest()
+@@ -612,7 +618,7 @@ def ensure_desktop_seed_air_cache_tar(source: Path, mesa_src: Path, mesa_host: P
+             def _compile_slice(item):
+                 rel_path, sp = item
+                 out = subprocess.check_output(
+-                    [str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1'],
++                    [str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', *chip_args],
+                     text=True, env=clean_env,
+                 )
+                 lines = [ln for ln in out.strip().splitlines() if ln.strip().startswith('{')]
+@@ -831,6 +837,31 @@ def audit_post_link_macho(exe: Path, otool: str, nm_tool: str, *, allow_exceptio
+     }
+ 
+ 
++def hes_mesa_common(archive: Path, scratch: Path) -> Path:
++    """Rebuild just the device table in a private archive. Leave shared Mesa intact."""
++    build = archive.parents[3]
++    commands = json.loads((build / "compile_commands.json").read_text())
++    entry, = [r for r in commands if r["file"].endswith("/freedreno_dev_info.c")]
++    args = shlex.split(entry["command"])
++    header = (archive.parent / "freedreno_devices.h").read_text()
++    row, = [l for l in header.splitlines() if '"Adreno (TM) 840"' in l and '0xffff44050a31' in l]
++    profile = re.search(r"&(__info[0-9]+)", row).group(1)
++    start, sep, rest = header.partition('static const struct fd_dev_rec fd_dev_recs[] = {')
++    _, end, tail = rest.partition('};')
++    require(bool(sep and end), 'Unexpected Mesa device table')
++    lines = [l for l in start.splitlines() if not l.startswith("static const struct fd_dev_info __info")
++             or l.startswith(f"static const struct fd_dev_info {profile} =")]
++    lines.extend([sep, row, end, tail])
++    (scratch / "freedreno_devices.h").write_text("\n".join(lines) + "\n")
++    obj = scratch / "freedreno_dev_info.c.o"
++    run([args[0], "-I", scratch, *args[1:args.index("-MD")],
++         "-o", obj, "-c", entry["file"]], cwd=build)
++    local = scratch / archive.name
++    shutil.copyfile(archive, local)
++    run(["ar", "rcs", local, obj])
++    return local
++
++
+ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Path,
+                  rust_crate: str, work: Path, dry_run: bool, air_cache_tar: Path | None = None,
+                  debug: bool = False, os_root: Path | None = None, no_seed_cache: bool = False,
+@@ -857,13 +888,24 @@ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Pa
+     pac_c = objc_dir / 'RustPacBoundary.c'
+ 
+     mm_files = sorted(objc_dir.glob('*.mm')) if objc_dir.is_dir() else []
+-    pm4_srcs = sorted((pm4_dir / 'src').glob('*.cpp')) if (pm4_dir / 'src').is_dir() else []
++    manifest = pm4_dir / 'sources.txt'
++    if manifest.is_file():
++        # Gen8 builds compile generation-specific wrappers plus a shared dispatcher.
++        pm4_srcs = [pm4_dir / line.strip() for line in manifest.read_text().splitlines()
++                    if line.strip() and not line.lstrip().startswith('#')]
++        require(len({s.stem for s in pm4_srcs}) == len(pm4_srcs) and all(
++            s.is_file() and s.resolve().is_relative_to((pm4_dir / 'src').resolve())
++            and s.suffix == '.cpp' for s in pm4_srcs), 'Invalid PM4 source manifest')
++    else:
++        pm4_srcs = sorted((pm4_dir / 'src').glob('*.cpp'))
+     shim_srcs = sorted(p for p in (shim_dir / 'src').glob('*') if p.suffix in ('.c', '.cpp')) if (shim_dir / 'src').is_dir() else []
+ 
+     require(rust_manifest.is_file(), f'Missing Cargo.toml in {source}')
+     require(schema_inc.is_dir(), f'Missing schema/include in {source}')
+     require(pac_c.is_file(), f'Missing {pac_c}')
+     require(bool(mm_files), f'No Objective-C++ (.mm) files found in {objc_dir}')
++    if os.getenv('HES_A840_ONLY') == '1':
++        pm4_srcs = [src for src in pm4_srcs if not src.stem.endswith('_g7')]
+     require(bool(pm4_srcs), f'No C++ sources found in {pm4_dir / "src"}')
+ 
+     driver_rev = 'unknown'
+@@ -873,6 +915,9 @@ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Pa
+         driver_rev = (source / '.driver-rev').read_text().strip()
+ 
+     c_flags, cxx_flags, objcxx_flags = compiler_flag_sets(tools['sdk'], debug=debug, target=target)
++    if os.getenv("HES_A840_ONLY") == "1":
++        cxx_flags.append("-DNM_HES_A840_ONLY=1")
++        objcxx_flags.append("-DNM_HES_A840_ONLY=1")
+     print(json.dumps({
+         'mode': 'dry-run' if dry_run else 'build',
+         'target': target,
+@@ -908,6 +953,7 @@ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Pa
+         work, tools['cargo'], rust_manifest, cargo_target, source, driver_rev, rust_crate, cargo_env,
+         rust_triple=rust_triple, rust_toolchain=rust_toolchain)
+     run([tools['cargo'], *tc_args, 'build', '--release', '-Z', 'build-std=std,panic_unwind',
++         *(['--features', 'hes-a840-only'] if os.getenv('HES_A840_ONLY') == '1' else []),
+          '--target', rust_triple, '--manifest-path', rust_manifest, '-p', rust_crate,
+          '--target-dir', cargo_target], env=cargo_env)
+     lib_stem = rust_crate.replace('-', '_')
+@@ -1015,6 +1061,7 @@ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Pa
+         '-I', schema_inc,
+         '-I', objc_dir,
+         *(['-I', air_dir / 'include'] if (air_dir / 'include').is_dir() else []),
++        '-I', pm4_dir / 'include',
+         '-x', 'objective-c++', *mm_files,
+         '-x', 'none',
+         pac_obj, rust_lib_pac, pm4_lib,
+@@ -1028,7 +1075,13 @@ def build_bundle(source: Path, out_bundle: Path, mesa_arm64e: Path, mesa_src: Pa
+         '-framework', 'IOKit',
+         '-o', exe,
+     ]
+-    run(link_cmd)
++    if os.getenv('HES_A840_ONLY') == '1':
++        with tempfile.TemporaryDirectory(dir=work) as tmp:
++            idx, = [i for i, arg in enumerate(link_cmd) if Path(arg).name == 'libfreedreno_common.a']
++            link_cmd[idx] = hes_mesa_common(Path(link_cmd[idx]).resolve(), Path(tmp).resolve())
++            run(link_cmd)
++    else:
++        run(link_cmd)
+ 
+     # 5. Rewrite Rust indirect branches & audit pre-strip symbols BEFORE strip & codesign;
+     #    keep dSYM beside bundle (if generated under --debug), never inside ramdisk.
+diff --git a/scripts/prepare-xnu-source.py b/scripts/prepare-xnu-source.py
+index 93a0341..413e029 100755
+--- a/scripts/prepare-xnu-source.py
++++ b/scripts/prepare-xnu-source.py
+@@ -96,7 +96,17 @@ def restore(entry, destination=DESTINATION, tag=TAG):
+     target = destination / name
+     if target.exists():
+         return None
+-    data = fetch(entry['download_url'])
++    # Reuse a restored header only when it matches this tag's exact Git blob.
++    previous = os.environ.get('UNIXNU_PREVIOUS_XNU')
++    data = None
++    if previous and target.is_relative_to('.cache/xnu-work'):
++        old = Path(previous) / target.relative_to('.cache/xnu-work')
++        if old.is_file() and not old.is_symlink():
++            candidate = old.read_bytes()
++            if hashlib.sha1(b'blob %d\0' % len(candidate) + candidate).hexdigest() == entry['sha']:
++                data = candidate
++    if data is None:
++        data = fetch(entry['download_url'])
+     digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+     if digest != entry['sha']:
+         raise ValueError(f'Git blob hash mismatch: {entry["name"]}')
+diff --git a/scripts/unixnu/patches.py b/scripts/unixnu/patches.py
+index bcd6e68..505eae1 100644
+--- a/scripts/unixnu/patches.py
++++ b/scripts/unixnu/patches.py
+@@ -63,7 +63,8 @@ def prepare(ctx, modules, env=None):
+                 for path in selected:
+                     log(f'kernel: patch {path.name}')
+                     git(work, 'apply', str(path))
+-                run(['python3', ctx.tree / 'scripts/prepare-xnu-source.py'], cwd=ctx.tree, env=env)
++                header_env = dict(os.environ if env is None else env, UNIXNU_PREVIOUS_XNU=str(previous.resolve()))
++                run(['python3', ctx.tree / 'scripts/prepare-xnu-source.py'], cwd=ctx.tree, env=header_env)
+                 # Unchanged source and restored headers retain their timestamps,
+                 # so make can reuse the matching compiled objects.
+                 for directory, folders, files in os.walk(work):
+diff --git a/tests/macos/test_public_header_fetch.py b/tests/macos/test_public_header_fetch.py
+index eeece01..aa70fb9 100644
+--- a/tests/macos/test_public_header_fetch.py
++++ b/tests/macos/test_public_header_fetch.py
+@@ -5,6 +5,7 @@ import hashlib
+ import importlib.util
+ import io
+ import json
++import os
+ from pathlib import Path
+ import tarfile
+ import tempfile
+@@ -23,6 +24,24 @@ class PublicHeaderFetchTest(unittest.TestCase):
+         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+ 
++    def test_restore_reuses_only_matching_files(self):
++        previous = self.directory / 'previous'
++        previous.mkdir()
++        data = b'matching header'
++        entry = dict(type='file', name='Fixture.h', download_url='https://example.invalid/Fixture.h',
++                     sha=hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest())
++        with contextlib.chdir(self.directory), patch.dict(os.environ, UNIXNU_PREVIOUS_XNU=str(previous)), \
++                patch.object(headers, 'fetch', return_value=data) as fetch:
++            dest = Path('.cache/xnu-work')
++            (previous / entry['name']).write_bytes(data)
++            headers.restore(entry, dest)
++            fetch.assert_not_called()
++            (dest / entry['name']).unlink()
++            (previous / entry['name']).write_bytes(b'stale')
++            headers.restore(entry, dest)
++            fetch.assert_called_once_with(entry['download_url'])
++            self.assertEqual((dest / entry['name']).read_bytes(), data)
++
+     def test_limited_api_uses_the_same_tag_and_caches_the_listing(self):
+         cache = self.directory / 'headers.json'
+         entries = [{'type': 'file', 'name': 'Example.h'}]

@@ -1,0 +1,96 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -517,8 +517,8 @@
+ }
+ void hes_trace_end(void);
+ void hes_trace_end(void) { hes_trace_active = 0; }
+-/* D99: single HFS-started worker, HES-W00 PMK8850 only. Keep the D98
+- * timeout and reset policy untouched. No retries after a bus error. */
++/* D99: single IOKitBSDInit worker, HES-W00 PMK8850 only. Keep the D98
++ * timeout and reset policy untouched. Never replay a write. */
+ static unsigned hes_pings, hes_result = ~0u;
+ static volatile uint32_t *
+ hes_map_reg(uintptr_t pa)
+@@ -582,6 +582,15 @@
+     return rc == 0;
+ }
+ 
++/* Read by the sole timer worker immediately after a transaction. */
++uint64_t hes_timer_health(void);
++uint64_t
++hes_timer_health(void)
++{
++    uint64_t rc = __atomic_load_n(&hes_result, __ATOMIC_ACQUIRE);
++    return (rc << 32) | __atomic_load_n(&hes_pings, __ATOMIC_ACQUIRE);
++}
++
+ static void
+ hes_watchdog_sample(char *out, unsigned size, const char *label)
+ {
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -38,13 +38,52 @@
+ #include <libkern/c++/OSKext.h>
+ 
+ #include <kern/thread.h>
+-extern "C" int hes_service_inherited_timer(void);
++extern "C" {
++#include <kern/clock.h>
++int hes_service_inherited_timer(void);
++uint64_t hes_timer_health(void);
++void hes_record(const char *);
++}
+ /* Adapted from UniXNU-sheng package/BootReset.c wdt_thread (MIT). */
+ static void
+ hes_timer_thread(void *, wait_result_t)
+ {
+-    while (hes_service_inherited_timer()) {
+-        IOSleep(10000);
++    uint64_t last = 0;
++    unsigned retry = 0, peak = 0;
++    for (;;) {
++        int ok = hes_service_inherited_timer();
++        uint64_t health = hes_timer_health();
++        unsigned n = (unsigned)health, rc = (unsigned)(health >> 32);
++        uint64_t now, ns = 0;
++        clock_get_uptime(&now);
++        if (last && now >= last) {
++            absolutetime_to_nanoseconds(now - last, &ns);
++        }
++        uint64_t ms = ns / 1000000;
++        if (ms > peak) {
++            peak = ms > 0xffffffffu ? 0xffffffffu : (unsigned)ms;
++        }
++        if (!ok || retry || n == 1 || n % 6 == 0 || peak >= 20000) {
++            char line[96];
++            snprintf(line, sizeof(line), "MARK PMIC n=%u rc=%u retry=%u peak_ms=%u",
++                n, rc, retry, peak);
++            hes_record(line);
++            peak = 0;
++        }
++        if (ok) {
++            last = now;
++            retry = 0;
++            IOSleep(10000);
++            continue;
++        }
++        /* SPMI v8 observer only: READ | ERROR | DONE | DROPPED.
++         * The request never reached a write. Restart the full signature
++         * and ownership check. Never retry a timeout, denial or write. */
++        if (rc != 0x1109u || retry >= 2) {
++            break;
++        }
++        ++retry;
++        IOSleep(250);
+     }
+     thread_terminate(current_thread());
+ }
+@@ -142,6 +181,8 @@
+ 	if (!started && kernel_thread_start(hes_timer_thread, NULL, &timer) == KERN_SUCCESS) {
+ 		started = true;
+ 		thread_deallocate(timer);
++	} else if (!started) {
++		hes_record("MARK PMIC START FAIL");
+ 	}
+ 
+ #if IOPOLLED_COREFILE

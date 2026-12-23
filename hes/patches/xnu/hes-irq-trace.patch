@@ -1,0 +1,108 @@
+--- a/osfmk/arm/machine_routines_common.c
++++ b/osfmk/arm/machine_routines_common.c
+@@ -905,6 +905,34 @@
+ 
+ #define PREFIX_STRING_SIZE 256
+ 
++/* HES desktop uses an iPhoneOS DEVELOPMENT kernel. Keep the mobile
++ * sample point, but use the arm_init.c desktop ceiling for ordinary
++ * masked sections. No printing, allocations or locks while masked. */
++TUNABLE(bool, hes_irq_trace, "hes-irq-trace", false);
++uint64_t hes_irq_peak;
++unsigned hes_irq_slow;
++
++static bool
++hes_irq_observe(uint64_t elapsed, uint64_t limit, int_mask_hygiene_flags_t flags,
++    uintptr_t site)
++{
++	if (!hes_irq_trace || flags != INT_MASK_BASE || limit != 12000 ||
++	    interrupt_masked_debug_mode != SCHED_HYGIENE_MODE_PANIC ||
++	    elapsed < limit || elapsed >= 0xd0000) {
++		return false;
++	}
++	/* Only the low word of an unslid instruction in this kernel. */
++	uintptr_t pc = VM_KERNEL_UNSLIDE(site);
++	uint64_t sample = (elapsed << 32) | (pc >= 4 ? (uint32_t)(pc - 4) : 0);
++	uint64_t old = __atomic_load_n(&hes_irq_peak, __ATOMIC_RELAXED);
++	while ((old >> 32) < elapsed && !__atomic_compare_exchange_n(&hes_irq_peak,
++	    &old, sample, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
++		/* A successful competing writer strictly raises the maximum. */
++	}
++	__atomic_add_fetch(&hes_irq_slow, 1u, __ATOMIC_RELEASE);
++	return true;
++}
++
+ static void
+ __ml_trigger_interrupts_disabled_handle(thread_t thread, uint64_t timeout, int_mask_hygiene_flags_t int_flags)
+ {
+@@ -981,7 +1009,8 @@
+ #endif // !defined(KASAN)
+ 
+ static inline void
+-__ml_handle_interrupts_disabled_duration(thread_t thread, uint64_t timeout, int_mask_hygiene_flags_t int_flags)
++__ml_handle_interrupts_disabled_duration(thread_t thread, uint64_t timeout, int_mask_hygiene_flags_t int_flags,
++    uintptr_t __unused site)
+ {
+ 	const timeout_flags_t flags = ML_TIMEOUT_TIMEBASE_FLAGS;
+ 
+@@ -999,7 +1028,10 @@
+ 		 * mechanism enabled so that KASAN can catch any bugs in the mechanism itself.
+ 		 */
+ #ifndef KASAN
+-		__ml_trigger_interrupts_disabled_handle(thread, timeout, int_flags);
++		if (!hes_irq_observe(kern_timeout_gross_duration(&thread->machine.int_timeout),
++		    timeout, int_flags, site)) {
++			__ml_trigger_interrupts_disabled_handle(thread, timeout, int_flags);
++		}
+ #endif
+ 	}
+ 
+@@ -1028,7 +1060,8 @@
+ void
+ ml_handle_interrupts_disabled_duration(thread_t thread)
+ {
+-	__ml_handle_interrupts_disabled_duration(thread, os_atomic_load(&interrupt_masked_timeout, relaxed), INT_MASK_BASE);
++	__ml_handle_interrupts_disabled_duration(thread, os_atomic_load(&interrupt_masked_timeout, relaxed), INT_MASK_BASE,
++	    (uintptr_t)__builtin_return_address(0));
+ }
+ 
+ void
+@@ -1038,13 +1071,13 @@
+ 	uint64_t stackshot_timeout = os_atomic_load(&stackshot_interrupt_masked_timeout, relaxed);
+ 	uint64_t normal_timeout = os_atomic_load(&interrupt_masked_timeout, relaxed);
+ 	uint64_t timeout = MAX(stackshot_timeout, normal_timeout);
+-	__ml_handle_interrupts_disabled_duration(thread, timeout, INT_MASK_IS_STACKSHOT);
++	__ml_handle_interrupts_disabled_duration(thread, timeout, INT_MASK_IS_STACKSHOT, 0);
+ }
+ 
+ void
+ ml_handle_interrupt_handler_duration(thread_t thread)
+ {
+-	__ml_handle_interrupts_disabled_duration(thread, os_atomic_load(&interrupt_masked_timeout, relaxed), INT_MASK_FROM_HANDLER);
++	__ml_handle_interrupts_disabled_duration(thread, os_atomic_load(&interrupt_masked_timeout, relaxed), INT_MASK_FROM_HANDLER, 0);
+ }
+ 
+ void
+@@ -1091,6 +1124,12 @@
+ {
+ 	thread_t        thread;
+ 	uint64_t        state;
++#if SCHED_HYGIENE_DEBUG
++	/* Capture before any branching. The compiler can outline the entire
++	 * interrupt restore path into a helper with its own return address. */
++	uintptr_t restore_site = (uintptr_t)__builtin_return_address(0);
++	__asm__ volatile("" : "+r"(restore_site));
++#endif
+ 
+ 	thread = current_thread();
+ 
+@@ -1108,7 +1147,8 @@
+ 			if (stackshot_active()) {
+ 				ml_handle_stackshot_interrupt_disabled_duration(thread);
+ 			} else {
+-				ml_handle_interrupts_disabled_duration(thread);
++				__ml_handle_interrupts_disabled_duration(thread,
++				    os_atomic_load(&interrupt_masked_timeout, relaxed), INT_MASK_BASE, restore_site);
+ 			}
+ 		}
+ #endif  // SCHED_HYGIENE_DEBUG

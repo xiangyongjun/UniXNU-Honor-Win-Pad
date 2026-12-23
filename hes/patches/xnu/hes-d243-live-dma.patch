@@ -1,0 +1,40 @@
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -1742,6 +1742,13 @@
+ 
+ extern "C" unsigned hes_caller243(void);
+ extern "C" unsigned hes_dma243(void);
++typedef void (*HesDmaSink243)(unsigned, unsigned);
++static HesDmaSink243 hesDmaSink243;
++extern "C" void hes_dma_sink243(HesDmaSink243);
++extern "C" void hes_dma_sink243(HesDmaSink243 sink)
++{
++    __atomic_store_n(&hesDmaSink243, sink, __ATOMIC_RELEASE);
++}
+ static unsigned hesDMAState243;
+ extern "C" unsigned hes_dma243(void)
+ {
+@@ -1757,6 +1764,8 @@
+     if (offset == 0x190 && prev >> 28 == 5) next |= 0x08000000u;
+     if ((prev >> 28) < 6)
+         __atomic_store_n(&hesDMAState243, next, __ATOMIC_RELEASE);
++    HesDmaSink243 sink = __atomic_load_n(&hesDmaSink243, __ATOMIC_ACQUIRE);
++    if (sink) sink(next >> 28, value);
+ }
+ 
+ // Offsets relative to the observed removeEventSource call in D243 XDCI.
+@@ -1772,9 +1781,13 @@
+     unsigned base = hes_caller243();
+     if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base + offset)
+         return;
++    const unsigned original = bits;
+     unsigned prev = __atomic_load_n(&hesRegBits243, __ATOMIC_RELAXED);
+     do {
+         if (prev & 8u) bits &= 0xffu;
+     } while (!__atomic_compare_exchange_n(&hesRegBits243, &prev, prev | bits,
+         false, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+-}
++    HesDmaSink243 sink = __atomic_load_n(&hesDmaSink243, __ATOMIC_ACQUIRE);
++    if (sink && (original & 255u))
++        sink(8u + __builtin_ctz(original & 255u), original >> 8);
++}

@@ -1,0 +1,39 @@
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -1796,17 +1796,16 @@
+         sink(8u + __builtin_ctz(original & 255u), original >> 8);
+ }
+ 
+-// Filter the shared control-TRB call site, independent of event ring marks.
+-// Capture the first call only. Never send a bus address to the display.
++// Observe getTRBPhysAddr, independent of event and payload calls.
++// The display selects the first call in the EP0 window. Do not export addresses.
+ static bool hesControlSegment243(void *ret)
+ {
+     unsigned base = hes_caller243();
+-    if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base - 0x1cb18u)
++    if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base - 0x1ccb8u)
+         return false;
+     HesDmaSink243 sink = __atomic_load_n(&hesDmaSink243, __ATOMIC_ACQUIRE);
+-    static unsigned claimed;
+-    if (!sink || __atomic_exchange_n(&claimed, 1u, __ATOMIC_RELAXED)) return false;
+-    sink(16, 0xcd01);
++    if (!sink) return false;
++    sink(16, 0xce01);
+     return true;
+ }
+ static void hesControlResult243(unsigned result, void *segments, UInt32 *count)
+@@ -1816,9 +1815,11 @@
+     unsigned word = 0x4000;
+     if (result) word = 0x8000 | (result & 0x7fff);
+     else if (segments && count && *count == 1) {
+-        UInt64 len;
++        UInt64 address, len;
++        __builtin_memcpy(&address, segments, sizeof(address));
+         __builtin_memcpy(&len, (const char *)segments + sizeof(UInt64), sizeof(len));
+-        word = 0x2000 | (unsigned)(len > 0x1fff ? 0x1fff : len);
++        word = 0x2000 | (address ? 0x1000 : 0) | ((address & 15) ? 0x800 : 0) |
++            (unsigned)(len > 0x7ff ? 0x7ff : len);
+     }
+     sink(17, word);
+ }

@@ -1,0 +1,71 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -4385,6 +4385,17 @@
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+ 	proc_t p = ap;
++	extern void hes_console_bytes(const char *, unsigned);
++	int hes_init = proc_getpid(ap) == 1;
++	char hes_msg[78];
++	if (hes_init) {
++		char path[62] = { 0 };
++		size_t copied = 0;
++		int rc = copyinstr(uap->path, path, sizeof(path), &copied);
++		path[sizeof(path) - 1] = 0;
++		snprintf(hes_msg, sizeof(hes_msg), "\nSPAWN %d %s", rc, path);
++		hes_console_bytes(hes_msg, (unsigned)strlen(hes_msg));
++	}
+ 	user_addr_t pid = uap->pid;
+ 	int ival[2];            /* dummy retval for setpgid() */
+ 	char *subsystem_root_path = NULL;
+@@ -4832,6 +4843,10 @@
+ 		 * caller's persona (if it exists)
+ 		 */
+ 		error = fork1(p, &imgp->ip_new_thread, PROC_CREATE_SPAWN, coal);
++		if (hes_init) {
++			snprintf(hes_msg, sizeof(hes_msg), "\nFORK RESULT %d", error);
++			hes_console_bytes(hes_msg, (unsigned)strlen(hes_msg));
++		}
+ 		/* returns a thread and task reference */
+ 
+ 		if (error == 0) {
+@@ -5116,6 +5131,10 @@
+ 	 * as 0 and pretends the call succeeded.
+ 	 */
+ 	error = exec_activate_image(imgp);
++	if (hes_init) {
++		snprintf(hes_msg, sizeof(hes_msg), " ACTIVATE %d", error);
++		hes_console_bytes(hes_msg, (unsigned)strlen(hes_msg));
++	}
+ #if defined(HAS_APPLE_PAC)
+ 	const uint8_t disable_user_jop = imgp->ip_flags & IMGPF_NOJOP ? TRUE : FALSE;
+ 	ml_task_set_jop_pid_from_shared_region(new_task, disable_user_jop);
+@@ -5271,6 +5290,10 @@
+ 	}
+ 
+ bad:
++	if (hes_init) {
++		snprintf(hes_msg, sizeof(hes_msg), " SETUP %d", error);
++		hes_console_bytes(hes_msg, (unsigned)strlen(hes_msg));
++	}
+ 
+ 	if (error == 0) {
+ 		/* reset delay idle sleep status if set */
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -2143,6 +2143,15 @@
+ 		return;
+ 	}
+ 
++	if (signum == SIGABRT && sig_proc == initproc) {
++		extern void hes_console_bytes(const char *, unsigned);
++		char info[78];
++		snprintf(info, sizeof(info), "\nABRT FROM %d TID %llu MODE %X CALLER %llX",
++		    proc_getpid(current_proc()), (unsigned long long)thread_tid(current_thread()),
++		    (unsigned)flavor, (unsigned long long)(uintptr_t)__builtin_return_address(0));
++		hes_console_bytes(info, (unsigned)strlen(info));
++	}
++
+ 	if ((flavor & (PSIG_VFORK | PSIG_THREAD)) == 0) {
+ 		proc_knote(sig_proc, NOTE_SIGNAL | signum);
+ 	}

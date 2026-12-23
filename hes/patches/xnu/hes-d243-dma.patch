@@ -1,0 +1,97 @@
+--- a/iokit/Kernel/IOBufferMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOBufferMemoryDescriptor.cpp
+@@ -600,6 +600,8 @@
+ }
+ #endif /* !__LP64__ */
+ 
++extern "C" void hes_dma_record243(void *, unsigned, unsigned);
++
+ OSSharedPtr<IOBufferMemoryDescriptor>
+ IOBufferMemoryDescriptor::withOptions(
+ 	IOOptionBits options,
+@@ -611,6 +613,7 @@
+ 	if (me && !me->initWithPhysicalMask(kernel_task, options, capacity, alignment, 0)) {
+ 		me.reset();
+ 	}
++	hes_dma_record243(__builtin_return_address(0), 0xb8, me ? 2 : 1);
+ 	return me;
+ }
+ 
+--- a/iokit/Kernel/IODMACommand.cpp
++++ b/iokit/Kernel/IODMACommand.cpp
+@@ -142,6 +142,8 @@
+ 	return me;
+ }
+ 
++extern "C" void hes_dma_record243(void *, unsigned, unsigned);
++
+ OSSharedPtr<IODMACommand>
+ IODMACommand::withSpecification(SegmentFunction outSegFunc,
+     UInt8           numAddressBits,
+@@ -158,9 +160,11 @@
+ 	    numAddressBits, maxSegmentSize,
+ 	    mappingOptions, maxTransferSize,
+ 	    alignment, mapper, refCon)) {
++		hes_dma_record243(__builtin_return_address(0), 0x15c, 3);
+ 		return nullptr;
+ 	}
+ 
++	hes_dma_record243(__builtin_return_address(0), 0x15c, me ? (mapper ? 5 : 4) : 3);
+ 	return me;
+ }
+ 
+@@ -404,6 +408,7 @@
+ 				complete();
+ 			}
+ 		}
++		hes_dma_record243(__builtin_return_address(0), 0x190, kIOReturnSuccess);
+ 		return kIOReturnSuccess;
+ 	}
+ 
+@@ -412,6 +417,7 @@
+ 		// if fActive is true it is probably not a good time to potentially
+ 		// block.  Just test for it and return an error
+ 		if (fActive) {
++			hes_dma_record243(__builtin_return_address(0), 0x190, kIOReturnBusy);
+ 			return kIOReturnBusy;
+ 		}
+ 		clearMemoryDescriptor();
+@@ -422,6 +428,7 @@
+ 		err = mem->dmaCommandOperation(kIOMDGetCharacteristics | (kMapped == MAPTYPE(fMappingOptions)),
+ 		    &fMDSummary, sizeof(fMDSummary));
+ 		if (err) {
++			hes_dma_record243(__builtin_return_address(0), 0x190, err);
+ 			return err;
+ 		}
+ 
+@@ -448,6 +455,7 @@
+ 		}
+ 	}
+ 
++	hes_dma_record243(__builtin_return_address(0), 0x190, err);
+ 	return err;
+ }
+ 
+@@ -1726,3 +1734,22 @@
+ 	OSWriteLittleInt64(vSegList, offLen, (UInt64) segment.fLength);
+ 	return true;
+ }
++
++extern "C" unsigned hes_caller243(void);
++extern "C" unsigned hes_dma243(void);
++static unsigned hesDMAState243;
++extern "C" unsigned hes_dma243(void)
++{
++    return __atomic_load_n(&hesDMAState243, __ATOMIC_ACQUIRE);
++}
++extern "C" void hes_dma_record243(void *ret, unsigned offset, unsigned value)
++{
++    unsigned base = hes_caller243();
++    if (!base || (unsigned)((uintptr_t)ret - 4 - (uintptr_t)&hes_caller243) != base + offset)
++        return;
++    unsigned next = offset == 0x190 ? ((value ? 7u : 6u) << 28) | (value & 0x07ffffffu) : value << 28;
++    unsigned prev = hes_dma243();
++    if (offset == 0x190 && prev >> 28 == 5) next |= 0x08000000u;
++    if ((prev >> 28) < 6)
++        __atomic_store_n(&hesDMAState243, next, __ATOMIC_RELEASE);
++}

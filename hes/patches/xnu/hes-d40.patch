@@ -1,0 +1,62 @@
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1259,7 +1259,20 @@
+ 
+ 	{ extern void hes_early_line(unsigned, const char *);
+ 	  extern void hes_registers(const char *, uint64_t, uint64_t, uint64_t);
+-	  hes_early_line(1, panic_format_str);
++	  static unsigned hes_first_panic;
++	  if (!__atomic_exchange_n(&hes_first_panic, 1, __ATOMIC_RELAXED)) {
++		  hes_early_line(1, panic_format_str);
++		  hes_registers("FIRST CALLER FLAGS", panic_caller, reason, panic_options_mask);
++		  if (panic_args && panic_format_str) {
++			  static char first_message[391];
++			  va_list copy;
++			  va_copy(copy, *panic_args);
++			  vsnprintf(first_message, sizeof(first_message), panic_format_str, copy);
++			  va_end(copy);
++			  extern void hes_panic_rows(const char *);
++			  hes_panic_rows(first_message);
++		  }
++	  }
+ 	  hes_registers("CALLER REASON FLAGS", panic_caller, reason, panic_options_mask); }
+ 	/* For very early panics before XNU serial initialization. */
+ 	if (PE_kputc == NULL) {
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -510,6 +510,24 @@
+ 	    (unsigned long long)esr, (unsigned long long)far);
+ 	hes_draw(2092, line, 0xff90ff90U);
+ }
++void hes_panic_rows(const char *);
++void
++hes_panic_rows(const char *text)
++{
++	if (hes_trace_active != 2) {
++		return;
++	}
++	for (unsigned i = 0; i < 5; i++) {
++		char line[79];
++		unsigned n = 0;
++		while (*text && n < 78) {
++			unsigned char c = *text++;
++			line[n++] = c >= 32 && c < 127 ? c : ' ';
++		}
++		line[n] = 0;
++		hes_draw(1948 + 24 * i, line, 0xffff9040U);
++	}
++}
+ void arm_static_if_init(boot_args *args);
+ MARK_AS_FIXUP_TEXT void
+ arm_static_if_init(boot_args *args)
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -952,6 +952,8 @@
+ 		return;
+ 	}
+ 	while (panic_info->eph_panic_log_offset == 0) {
++		/* Keep the early panic stop observable even under optimization. */
++		__asm__ volatile ("wfe" ::: "memory");
+ 		// rdar://87170225 (PanicHardening: audit panic code for naked spinloops)
+ 		// rdar://88094367 (Add test hooks for panic at different stages in XNU)
+ 		;

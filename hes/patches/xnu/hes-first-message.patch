@@ -1,0 +1,19 @@
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1267,12 +1267,16 @@
+ 		  hes_early_line(1, panic_format_str);
+ 		  hes_registers("FIRST CALLER FLAGS", panic_caller, reason, panic_options_mask);
+ 		  if (panic_args && panic_format_str) {
++			  extern char hes_first_message[391];
++			  extern unsigned hes_message_ready;
+ 			  static char first_message[391];
+ 			  va_list copy;
+ 			  va_copy(copy, *panic_args);
+ 			  vsnprintf(first_message, sizeof(first_message), panic_format_str, copy);
+ 			  va_end(copy);
+ 			  extern void hes_panic_rows(const char *);
++			  memcpy(hes_first_message, first_message, sizeof(first_message));
++			  __atomic_store_n(&hes_message_ready, 1, __ATOMIC_RELEASE);
+ 			  hes_panic_rows(first_message);
+ 			  /* D53: collect context only for the late dictionary panic. */
+ 			  if (!strncmp(first_message + (first_message[0] == '"'), "AMFI: failed to create OSDictionary copy", sizeof("AMFI: failed to create OSDictionary copy") - 1)) {

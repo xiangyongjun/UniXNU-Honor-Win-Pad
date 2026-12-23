@@ -1,0 +1,60 @@
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -690,6 +690,49 @@
+ 	sub x8, x8, #1
+ 	cbnz x8, 91b
+ 	dsb sy
++#if defined(XNU_ARM64_16K_PAGES) && XNU_ARM64_16K_PAGES
++	// TTBR0 L1[0] already points at the identity L2. Use the final free
++	// bootstrap page for L3, mapping only the diagnostic 2 MiB as device.
++	add x16, x25, #(BOOTSTRAP_TABLE_BYTES >> 12), lsl #12
++	sub x16, x16, #4, lsl #12
++	cmp x2, x16
++	b.hs Lbootstrap_tables_exhausted
++	ldr x10, [x25]
++	add x11, x25, #8, lsl #12
++	orr x12, x11, #3
++	cmp x10, x12
++	b.ne Lbootstrap_tables_exhausted
++	ldr x12, [x11, #1008]
++	cbz x12, Lhes_fb16_empty
++	// Split an existing identity block only. Preserve all other leaves.
++	and x13, x12, #3
++	cmp x13, #1
++	b.ne Lbootstrap_tables_exhausted
++	ubfx x13, x12, #14, #34
++	cmp x13, #0x3f, lsl #12
++	b.ne Lbootstrap_tables_exhausted
++	orr x12, x12, #2
++	mov x10, #0
++Lhes_fb16_split:
++	str x12, [x16, x10, lsl #3]
++	add x12, x12, #4, lsl #12
++	add x10, x10, #1
++	cmp x10, #2048
++	b.lo Lhes_fb16_split
++Lhes_fb16_empty:
++	movz x17, #0x040f
++	movk x17, #0xfd40, lsl #16
++	movk x17, #0x0060, lsl #48
++	mov x10, #1280
++Lhes_fb16_fill:
++	str x17, [x16, x10, lsl #3]
++	add x17, x17, #4, lsl #12
++	add x10, x10, #1
++	cmp x10, #1408
++	b.lo Lhes_fb16_fill
++	orr x16, x16, #3
++	str x16, [x11, #1008]
++#else
+ 	// HES D6: only map the 2 MiB containing the diagnostic row.
+ 	// TTBR0 L1[3], L2[490], EL1 RW, AF, device, PXN and UXN.
+ 	ldr x16, [x25, #24]
+@@ -704,6 +747,7 @@
+ 	str x17, [x16, #3920]
+ 	orr x16, x16, #3
+ 	str x16, [x25, #24]
++#endif
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 

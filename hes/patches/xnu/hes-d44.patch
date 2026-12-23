@@ -1,0 +1,80 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -356,12 +356,16 @@
+ void
+ hes_spawn_row(unsigned slot, const char *text)
+ {
+-	if (slot >= 5 || hes_trace_active != 2 || hes_frozen ||
++	if (slot >= 8 || hes_trace_active != 2 || hes_frozen ||
+ 	    __atomic_exchange_n(&hes_busy, 1, __ATOMIC_ACQUIRE)) {
+ 		return;
+ 	}
+ 	if (slot == 0) {
+-		__atomic_store_n(&hes_spawn_visible, 1, __ATOMIC_RELEASE);
++		if (!__atomic_exchange_n(&hes_spawn_visible, 1, __ATOMIC_ACQ_REL)) {
++			hes_draw(2068, "PID2 EXIT PENDING", 0xffddddddU);
++			hes_draw(2092, "NO GUARD ERROR", 0xffddddddU);
++			hes_draw(2116, "JOB OPEN UNSEEN", 0xffddddddU);
++		}
+ 		for (unsigned i = 1; i < 4; i++) {
+ 			hes_draw(1948 + 24 * i, "PENDING", 0xffddddddU);
+ 		}
+@@ -478,7 +482,7 @@
+ 	}
+ 	dst[pos] = 0;
+ 	if (hes_trace_active == 2) {
+-		for (unsigned i = 0; i < (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE) ? 5U : 10U) && i < seq; i++) {
++		for (unsigned i = 0; i < (__atomic_load_n(&hes_spawn_visible, __ATOMIC_ACQUIRE) ? 2U : 10U) && i < seq; i++) {
+ 			hes_draw(2164 - 24 * i, hes_history[(seq - i) % 10], i ? 0xffddddddU : 0xff60ffffU);
+ 		}
+ 	} else {
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -271,6 +271,31 @@
+ 				}
+ 			}
+ 			hes_user_row(3, msg);
++		}
++	}
++	if (pid == 1 && (code == SYS_guarded_open_np || code == SYS_open ||
++	    code == SYS_openat || code == SYS_open_nocancel || code == SYS_openat_nocancel)) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char path[128] = { 0 };
++		char line[79];
++		unsigned arg = (code == SYS_openat || code == SYS_openat_nocancel) ? 1 : 0;
++		size_t copied = 0;
++		int rc = copyinstr((user_addr_t)uthread->uu_arg[arg], path, sizeof(path), &copied);
++		path[sizeof(path) - 1] = 0;
++		if (code == SYS_guarded_open_np && error) {
++			snprintf(line, sizeof(line), "GUARD ERR %d RC %d %.54s", error, rc, path);
++			hes_spawn_row(6, line);
++		}
++		if (!rc && (strnstr(path, "local.hes.probe", sizeof(path)) || strnstr(path, "LaunchDaemons", sizeof(path)))) {
++			static unsigned probe_seen;
++			if (strnstr(path, "local.hes.probe", sizeof(path)) ||
++			    !__atomic_load_n(&probe_seen, __ATOMIC_RELAXED)) {
++				if (strnstr(path, "local.hes.probe", sizeof(path))) {
++					__atomic_store_n(&probe_seen, 1, __ATOMIC_RELAXED);
++				}
++				snprintf(line, sizeof(line), "JOB OPEN %d %.60s", error, path);
++				hes_spawn_row(7, line);
++			}
+ 		}
+ 	}
+ 	if (pid == 1 && code == SYS_posix_spawn) {
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1757,6 +1757,13 @@
+ 	proc_transend(p, 1);
+ 	proc_unlock(p);
+ 
++	if (proc_getpid(p) == 2) {
++		extern void hes_spawn_row(unsigned, const char *);
++		char line[78];
++		snprintf(line, sizeof(line), "PID2 EXIT %d SIG %d RAW %X",
++		    (rv >> 8) & 255, rv & 127, (unsigned)rv);
++		hes_spawn_row(5, line);
++	}
+ 	proc_prepareexit(p, rv, perf_notify);
+ 
+ 	/* Last thread to terminate will call proc_exit() */

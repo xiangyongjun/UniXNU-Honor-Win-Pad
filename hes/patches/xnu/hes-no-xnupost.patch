@@ -1,0 +1,26 @@
+--- a/config/MASTER
++++ b/config/MASTER
+@@ -706,7 +706,6 @@
+ #
+ # Kernel Power On Self Tests
+ #
+-options		CONFIG_XNUPOST				# <config_xnupost>
+ 
+ #
+ # Kernel proc reference instrumentation
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -5701,11 +5701,13 @@
+ 	case 3:
+ 		sptm_vs_sptm_panic_test();
+ #endif /* CONFIG_SPTM */
++#if CONFIG_XNUPOST
+ 	case 4:
+ 		xnu_vs_xnu_panic_test();
+ 	case 5:
+ 		(void) ml_set_interrupts_enabled(false);
+ 		stack_overflow_panic_test();
++#endif
+ 	case 6:
+ 		Debugger("panic_test");
+ 		break;

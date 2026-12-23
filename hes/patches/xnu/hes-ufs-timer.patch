@@ -1,0 +1,30 @@
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -136,6 +136,14 @@
+ {
+ 	IOService::publishResource("IOBSD");
+ 
++	// The UFS root path never enters the md0 HFS startup branch.
++	static bool started;
++	thread_t timer;
++	if (!started && kernel_thread_start(hes_timer_thread, NULL, &timer) == KERN_SUCCESS) {
++		started = true;
++		thread_deallocate(timer);
++	}
++
+ #if IOPOLLED_COREFILE
+ 	corefile_open_call = thread_call_allocate_with_options(IOOpenPolledCoreFile, NULL, THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+ #endif
+@@ -943,12 +951,6 @@
+ 						hes_registers("HFS STATUS", (uint32_t)hfs, 0, 0);
+ 					} else {
+ 						hes_early_line(0, "HFS START OK");
+-                        static bool started;
+-                        thread_t timer;
+-                        if (!started && kernel_thread_start(hes_timer_thread, NULL, &timer) == KERN_SUCCESS) {
+-                            started = true;
+-                            thread_deallocate(timer);
+-                        }
+ 					}
+ 				}
+ 				IOLog("BSD root: %s, major %d, minor %d\n", rootName, major(*root), minor(*root));

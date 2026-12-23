@@ -1,0 +1,20 @@
+--- a/iokit/Kernel/IOUserServer.cpp
++++ b/iokit/Kernel/IOUserServer.cpp
+@@ -4133,6 +4133,7 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
++extern "C" void hes_record(const char *);
+ IOUserClient * IOUserServer::withTask(task_t owningTask)
+ {
+ 	IOUserServer * inst;
+@@ -4154,7 +4155,9 @@
+ 	inst->fOwningTask = current_task();
+ 	task_reference(inst->fOwningTask);
+ 
++	hes_record("MARK DEXT COPY BEGIN");
+ 	inst->fEntitlements = IOUserClient::copyClientEntitlements(inst->fOwningTask);
++	hes_record(inst->fEntitlements ? "MARK DEXT COPY OK" : "MARK DEXT COPY NULL");
+ 
+ 	if (!(kIODKDisableEntitlementChecking & gIODKDebug)) {
+ 		proc_t p;

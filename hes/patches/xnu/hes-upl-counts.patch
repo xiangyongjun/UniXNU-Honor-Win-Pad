@@ -1,0 +1,58 @@
+--- a/osfmk/vm/vm_pageout.c
++++ b/osfmk/vm/vm_pageout.c
+@@ -6431,6 +6431,22 @@
+ int     upl_debug_enabled = 0;
+ #endif
+ 
++/* HES 4K production size class, per UPL lifetime (not per reference).
++ * Use the same element count and layout as kalloc_type and kfree_type. */
++unsigned int hes_upl_4k[2];
++
++static inline void
++hes_count_upl_4k(unsigned int flags, uint32_t pages, unsigned int freeing)
++{
++	if (flags & UPL_INTERNAL) {
++		size_t bytes = kt_realign_sizeof(struct upl, struct upl_page_info) +
++		    sizeof(struct upl_page_info) * (size_t)pages;
++		if (bytes > 3072 && bytes <= 4096) {
++			__atomic_fetch_add(&hes_upl_4k[freeing], 1u, __ATOMIC_RELAXED);
++		}
++	}
++}
++
+ static upl_t
+ upl_create(int type, int flags, upl_size_t size)
+ {
+@@ -6462,6 +6478,7 @@
+ 
+ 	upl->flags = flags;
+ 	upl->ref_count = 1;
++	hes_count_upl_4k(flags, pages, 0);
+ 	upl_lock_init(upl);
+ #if CONFIG_IOSCHED
+ 	if (type & UPL_CREATE_IO_TRACKING) {
+@@ -6575,6 +6592,7 @@
+ 	if ((upl->flags & UPL_LITE) && pages) {
+ 		bitmap_free(upl->lite_list, pages);
+ 	}
++	hes_count_upl_4k(upl->flags, pages, 1);
+ 	kfree_type(struct upl, struct upl_page_info,
+ 	    (upl->flags & UPL_INTERNAL) ? pages : 0, upl);
+ }
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -2526,8 +2526,12 @@
+ 	if ((count >> 14) > old && __atomic_compare_exchange_n(&band[zid], &old,
+ 	    count >> 14, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+ 		char line[96];
+-		snprintf(line, sizeof(line), "MARK Z4K z=%u n=%u size=%u %.38s",
+-		    zid, count, (unsigned)bytes, view->kt_name ?: "unknown");
++		extern unsigned int hes_upl_4k[2];
++		snprintf(line, sizeof(line), "MARK Z4K z=%u n=%u size=%u upl=%u/%u %.35s",
++		    zid, count, (unsigned)bytes,
++		    __atomic_load_n(&hes_upl_4k[0], __ATOMIC_RELAXED),
++		    __atomic_load_n(&hes_upl_4k[1], __ATOMIC_RELAXED),
++		    view->kt_name ?: "unknown");
+ 		hes_record(line);
+ 	}
+ }

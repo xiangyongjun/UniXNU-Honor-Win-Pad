@@ -1,0 +1,96 @@
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -817,8 +817,8 @@
+ 	return "D58 NO ACTIVE COPY";
+ }
+ 
+-void *
+-csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
++static void *
++hes_copy_dictionary(struct cs_blob *csblob, const char *source)
+ {
+ 	if (!csblob->csb_entitlements) {
+ 		return NULL;
+@@ -837,7 +837,7 @@
+ 			extern unsigned hes_xpc_status(void);
+ 			unsigned copies = 0;
+ 			unsigned state = hes_object_event(csblob, 0, &copies);
+-			snprintf(slot->label, sizeof(slot->label), "D58 CD %02X%02X%02X%02X%02X%02X EVT %02X OBJ %02X OK %u",
++			snprintf(slot->label, sizeof(slot->label), "D58 CD %02X%02X%02X%02X%02X%02X %s EVT %02X OBJ %02X OK %u",
+-			    h[0], h[1], h[2], h[3], h[4], h[5], hes_xpc_status(), state, copies);
++			    h[0], h[1], h[2], h[3], h[4], h[5], source, hes_xpc_status(), state, copies);
+ 			break;
+ 		}
+@@ -850,6 +850,12 @@
+ 		__atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
+ 	}
+ 	return result;
++}
++
++void *
++csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
++{
++	return hes_copy_dictionary(csblob, "BLOB");
+ }
+ 
+ OS_NORETURN
+@@ -1894,7 +1900,7 @@
+ 	    csblob->csb_der_entitlements_blob ? (unsigned)ntohl(csblob->csb_der_entitlements_blob->length) : 0U,
+ 	    csblob->csb_entitlements ? 1U : 0U);
+ 	hes_spawn_row(2, line);
+-	*entitlements = csblob_entitlements_dictionary_copy(csblob);
++	*entitlements = hes_copy_dictionary(csblob, "VNODE");
+ 	snprintf(line, sizeof(line), "D54 COPY OUT CD %02X%02X%02X%02X%02X%02X DICT %u",
+ 	    hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], *entitlements ? 1U : 0U);
+ 	hes_spawn_row(2, line);
+@@ -1951,7 +1957,7 @@
+ 		return 0;
+ 	}
+ 
+-	*entitlements = csblob_entitlements_dictionary_copy(csblob);
++	*entitlements = hes_copy_dictionary(csblob, "PROC");
+ 	return 0;
+ }
+ 
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1277,7 +1277,22 @@
+ 			  extern void hes_panic_rows(const char *);
+ 			  extern char hes_abort_detail[256];
+ 			  extern unsigned hes_abort_state;
+-			  if (__atomic_load_n(&hes_abort_state, __ATOMIC_ACQUIRE) == 2) {
++			  /* USB reads a separate buffer. Publish context before the ready flag,
++			   * without sending the framebuffer backtrace or entitlement contents. */
++			  const bool hesAmfiCopy = !strncmp(first_message + (first_message[0] == '"'), "AMFI: failed to create OSDictionary copy", sizeof("AMFI: failed to create OSDictionary copy") - 1);
++			  extern char *proc_name_address(void *);
++			  struct proc *bp = NULL;
++			  char comm[sizeof(command_t)] = { 0 };
++			  if (hesAmfiCopy && panic_get_thread_proc_task(current_thread(), NULL, &bp) && bp) {
++				  (void)ml_nofault_copy((vm_offset_t)proc_name_address(bp),
++				      (vm_offset_t)comm, sizeof(comm) - 1);
++			  }
++			  if (hesAmfiCopy) {
++				  extern const char *hes_copy_label(void);
++				  snprintf(hes_first_message, sizeof(hes_first_message),
++				      "%.150s | AMFI-COPY proc=%.32s %.63s", first_message,
++				      comm[0] ? comm : "UNKNOWN", hes_copy_label());
++			  } else if (__atomic_load_n(&hes_abort_state, __ATOMIC_ACQUIRE) == 2) {
+ 				  snprintf(hes_first_message, sizeof(first_message), "%.125s | %.255s", first_message, hes_abort_detail);
+ 			  } else {
+ 				  memcpy(hes_first_message, first_message, sizeof(first_message));
+@@ -1285,14 +1300,7 @@
+ 			  __atomic_store_n(&hes_message_ready, 1, __ATOMIC_RELEASE);
+ 			  hes_panic_rows(first_message);
+ 			  /* D53: collect context only for the late dictionary panic. */
+-			  if (!strncmp(first_message + (first_message[0] == '"'), "AMFI: failed to create OSDictionary copy", sizeof("AMFI: failed to create OSDictionary copy") - 1)) {
+-				  extern char *proc_name_address(void *);
+-				  struct proc *bp = NULL;
+-				  char comm[sizeof(command_t)] = { 0 };
+-				  if (panic_get_thread_proc_task(current_thread(), NULL, &bp) && bp) {
+-					  (void)ml_nofault_copy((vm_offset_t)proc_name_address(bp),
+-					      (vm_offset_t)comm, sizeof(comm) - 1);
+-				  }
++			  if (hesAmfiCopy) {
+ 				  static uintptr_t pcs[16];
+ 				  unsigned count = backtrace(pcs, 16, NULL, NULL);
+ 				  static char report[313];

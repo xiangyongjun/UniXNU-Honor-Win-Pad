@@ -1,0 +1,14 @@
+/include/ "hes.dts"
+
+/* Isolate CPU registration during BSD autoconfiguration. */
+/ {
+    cpus {
+        cpu@100   { status = "disabled"; };
+        cpu@200   { status = "disabled"; };
+        cpu@300   { status = "disabled"; };
+        cpu@400   { status = "disabled"; };
+        cpu@500   { status = "disabled"; };
+        cpu@10000 { status = "disabled"; };
+        cpu@10100 { status = "disabled"; };
+    };
+};

@@ -1,0 +1,63 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -731,6 +731,49 @@
+ 		hes_draw(first + 24 * i, line, 0xffff9040U);
+ 	}
+ }
++/* The EP0 thread may have stopped before a late userspace panic.
++ * Keep the first formatted message readable even after a black swap.
++ * No locks, allocations, storage or controller access on this path. */
++unsigned hes_panic_sent;
++void hes_late_panic_hold(void);
++void
++hes_late_panic_hold(void)
++{
++	extern unsigned hes_gui_events, hes_message_ready;
++	extern char hes_first_message[391];
++	uint64_t freq, start, now;
++	if (hes_trace_active != 2 || !hes_trace_base ||
++	    !(__atomic_load_n(&hes_gui_events, __ATOMIC_ACQUIRE) & 3u) ||
++	    !__atomic_load_n(&hes_message_ready, __ATOMIC_ACQUIRE) ||
++	    !hes_first_message[0]) {
++		return;
++	}
++	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
++	if (!freq || freq > 0xffffffffULL) {
++		return;
++	}
++	__asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(start) :: "memory");
++	for (unsigned sec = 0; sec < 30; ++sec) {
++		if (__atomic_load_n(&hes_panic_sent, __ATOMIC_ACQUIRE)) {
++			return;
++		}
++		hes_draw(1948, "HES LATE PANIC", 0xffff9040U);
++		const char *p = hes_first_message;
++		for (unsigned row = 0; row < 5; ++row) {
++			char line[79];
++			unsigned n = 0;
++			while (n < 78 && *p) {
++				unsigned char ch = *p++;
++				line[n++] = ch >= 32 && ch < 127 ? ch : ' ';
++			}
++			line[n] = 0;
++			hes_draw(1972 + 24 * row, line, 0xffff9040U);
++		}
++		do {
++			__asm__ volatile("yield\n\tisb\n\tmrs %0, cntvct_el0" : "=r"(now));
++		} while (now - start < freq * (sec + 1));
++	}
++}
+ void arm_static_if_init(boot_args *args);
+ MARK_AS_FIXUP_TEXT void
+ arm_static_if_init(boot_args *args)
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1315,6 +1315,8 @@
+ 				  hes_panic_rows(report);
+ 			  }
+ 		  }
++		  extern void hes_late_panic_hold(void);
++		  hes_late_panic_hold();
+ 		  extern void hes_panic_fastboot(void);
+ 		  hes_panic_fastboot();
+ 	  }
